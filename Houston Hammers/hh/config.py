@@ -1,0 +1,186 @@
+"""Configuration: secrets from credentials.env, tunables from config/settings.yaml."""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CREDENTIALS_FILE = Path(os.environ.get("HH_CREDENTIALS_FILE", PROJECT_ROOT / "credentials.env"))
+TUNING_FILE = Path(os.environ.get("HH_SETTINGS_FILE", PROJECT_ROOT / "config" / "settings.yaml"))
+
+
+class Settings(BaseSettings):
+    """Every account, login, key and ID. Values come from credentials.env."""
+
+    model_config = SettingsConfigDict(env_file=str(CREDENTIALS_FILE), extra="ignore", case_sensitive=False)
+
+    # App
+    hh_env: str = "development"
+    hh_public_base_url: str | None = None
+    hh_secret_key: str | None = None
+    hh_admin_token: str | None = None
+    database_url: str = "sqlite:///data/hh.db"
+    timezone: str = "America/Chicago"
+    data_dir: str = "data"
+
+    # Google
+    google_service_account_file: str | None = None
+    google_drive_root_folder_id: str | None = None
+    google_shared_drive_id: str | None = None
+    google_sheets_id: str | None = None
+
+    # Twilio
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_from_number: str | None = None
+    approver_1_name: str | None = None
+    approver_1_phone: str | None = None
+    approver_2_name: str | None = None
+    approver_2_phone: str | None = None
+    escalation_phones: str | None = None
+
+    # Meta / Instagram
+    instagram_login_mode: str = "instagram"
+    instagram_user_id: str | None = None
+    instagram_access_token: str | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    meta_webhook_verify_token: str | None = None
+    meta_graph_version: str = "v21.0"
+    facebook_page_id: str | None = None
+
+    # AI
+    ai_provider: str = "none"
+    openai_api_key: str | None = None
+    openai_text_model: str | None = None
+    openai_vision_model: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None
+    ai_monthly_budget_usd: float = 20.0
+
+    # Storage
+    storage_backend: str = "local"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+    s3_public_base_url: str | None = None
+
+    # Monitoring
+    alert_email: str | None = None
+    sentry_dsn: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_is_unset(cls, data: Any) -> Any:
+        """`KEY=` in the credentials file means "not provided yet"."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if not (isinstance(v, str) and v.strip() == "")}
+        return data
+
+    # ---- convenience -----------------------------------------------------
+    @property
+    def is_production(self) -> bool:
+        return self.hh_env.lower() == "production"
+
+    @property
+    def approvers(self) -> list[tuple[str, str]]:
+        out = []
+        for name, phone in ((self.approver_1_name, self.approver_1_phone), (self.approver_2_name, self.approver_2_phone)):
+            if phone:
+                out.append((name or "Approver", phone))
+        return out
+
+    @property
+    def escalation_numbers(self) -> list[str]:
+        if self.escalation_phones:
+            return [p.strip() for p in self.escalation_phones.split(",") if p.strip()]
+        return [phone for _, phone in self.approvers]
+
+    def has(self, *fields: str) -> bool:
+        return all(getattr(self, f, None) for f in fields)
+
+    def missing(self, group: str) -> list[str]:
+        """Names of required credentials in `group` that are still blank."""
+        return [f.upper() for f in FEATURE_GROUPS[group].required(self) if not getattr(self, f, None)]
+
+
+class FeatureGroup(BaseModel):
+    label: str
+    week: int
+    fields: list[str]
+    # Extra fields required depending on a mode choice
+    conditional: dict[str, list[str]] = Field(default_factory=dict)
+    mode_field: str | None = None
+
+    def required(self, s: Settings) -> list[str]:
+        out = list(self.fields)
+        if self.mode_field:
+            out += self.conditional.get(str(getattr(s, self.mode_field)).lower(), [])
+        return out
+
+
+FEATURE_GROUPS: dict[str, FeatureGroup] = {
+    "app": FeatureGroup(label="App basics", week=1, fields=["hh_public_base_url", "hh_secret_key", "hh_admin_token"]),
+    "google": FeatureGroup(
+        label="Google Drive / Sheets", week=2,
+        fields=["google_service_account_file", "google_drive_root_folder_id"],
+    ),
+    "sheets": FeatureGroup(label="Google Sheets (staff data)", week=2, fields=["google_service_account_file", "google_sheets_id"]),
+    "twilio": FeatureGroup(
+        label="Twilio SMS", week=3,
+        fields=["twilio_account_sid", "twilio_auth_token", "twilio_from_number", "approver_1_phone", "approver_2_phone"],
+    ),
+    "instagram": FeatureGroup(
+        label="Instagram publishing", week=4,
+        fields=["instagram_user_id", "instagram_access_token", "meta_app_id", "meta_app_secret"],
+        mode_field="instagram_login_mode", conditional={"facebook": ["facebook_page_id"]},
+    ),
+    "meta_webhooks": FeatureGroup(label="Instagram comment webhooks", week=6, fields=["meta_webhook_verify_token", "meta_app_secret"]),
+    "ai": FeatureGroup(
+        label="AI provider (optional)", week=5, fields=[],
+        mode_field="ai_provider",
+        conditional={"openai": ["openai_api_key", "openai_text_model"], "gemini": ["gemini_api_key", "gemini_model"]},
+    ),
+    "storage": FeatureGroup(
+        label="Public media storage", week=4, fields=[],
+        mode_field="storage_backend",
+        conditional={"s3": ["s3_bucket", "s3_access_key_id", "s3_secret_access_key", "s3_public_base_url"]},
+    ),
+}
+
+
+# ---------------------------------------------------------------- tunables
+class ApprovalTuning(BaseModel):
+    required_approvals: int = 2
+    expiry_hours: int = 24
+
+
+class Tuning(BaseModel):
+    approval: ApprovalTuning = ApprovalTuning()
+    kill_switch_default: bool = False
+
+
+def load_tuning(path: Path | None = None) -> Tuning:
+    path = path or TUNING_FILE
+    if path.exists():
+        data = yaml.safe_load(path.read_text()) or {}
+        return Tuning.model_validate(data)
+    return Tuning()
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+@lru_cache
+def get_tuning() -> Tuning:
+    return load_tuning()

@@ -1,0 +1,6 @@
+# Tunable, NON-SECRET behaviour. Safe to commit. Every value has a default in
+# hh/config.py, so this file only needs the things you want to change.
+approval:
+  required_approvals: 2          # both approvers must approve
+  expiry_hours: 24               # no response by then -> do not publish
+kill_switch_default: false

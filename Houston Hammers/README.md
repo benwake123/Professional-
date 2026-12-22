@@ -1,0 +1,56 @@
+# Houston Hammers - Content Intelligence & Automation
+
+Turns uploaded media into branded Instagram content, gets two-person approval by
+SMS, publishes, answers fan questions and routes commercial inquiries to staff.
+Built from `HH_Automation_Plan.md`. (Website work is out of scope for now.)
+
+## Quick start
+
+```bash
+cd "Houston Hammers"
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m hh init            # creates credentials.env (git-ignored)
+# ...edit credentials.env as the team gives you access...
+.venv/bin/python -m hh preflight       # what is still blank?
+.venv/bin/python -m hh preflight --live  # do the real accounts respond?
+.venv/bin/python -m hh initdb
+.venv/bin/python -m hh serve
+.venv/bin/pytest
+```
+
+## Where do the logins go?
+
+**`credentials.env`** is the single file for every account, login, key and ID.
+It is created from `credentials.env.example`, is git-ignored and every field may
+stay blank until you have it. Each feature switches on when its section is
+complete. Non-secret tuning (thresholds, expiry hours...) lives in
+`config/settings.yaml`.
+
+## Release plan (one commit per week of the roadmap)
+
+Each commit is a self-contained, tested, deployable increment. Deploy any commit
+by checking it out; `python -m hh initdb` adds the tables it needs.
+
+| Commit | What it adds |
+|---|---|
+| Week 1 | Project foundation, credentials file, preflight checker, DB core, audit log, kill switch, admin API |
+| Week 2 | Drive ingestion, media storage, team knowledge DB (Sheets sync) |
+| Week 3 | Approval state machine, Twilio SMS approval |
+| Week 4 | Instagram publishing, scheduler, publish worker |
+| Week 5 | Branded templates, rendering, captions |
+| Week 6 | Comment webhooks, FAQ answers, escalation |
+| Week 7 | Rule-based highlight detection and scoring |
+| Week 8 | AI / hybrid scoring, learning from feedback |
+| Week 9 | Admin dashboard, optional DM module |
+| Week 10 | Security hardening, deployment, handover docs |
+
+## Week 1 contents
+
+- `hh/config.py` - loads `credentials.env` + `config/settings.yaml`; declares
+  which credentials each feature needs.
+- `hh/preflight.py` - missing-credential report and live account checks
+  (Twilio, Instagram).
+- `hh/models.py`, `hh/db.py` - SQLAlchemy core (SQLite dev, PostgreSQL prod).
+- `hh/flags.py` - emergency kill switch (`POST /admin/kill-switch/on`).
+- `hh/api/app.py` - FastAPI backend: `/healthz`, admin endpoints
+  (header `X-Admin-Token`).
