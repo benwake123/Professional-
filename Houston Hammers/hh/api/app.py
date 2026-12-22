@@ -28,6 +28,35 @@ def create_app() -> FastAPI:
     def preflight() -> list[dict]:
         return [r.as_dict() for r in run_preflight(get_settings(), live=False)]
 
+    @app.get("/admin/assets", dependencies=[Depends(require_admin)])
+    def assets(status: str | None = None, limit: int = 100) -> list[dict]:
+        from sqlalchemy import select
+
+        from hh.models import SourceAsset
+
+        with db.session_scope() as s:
+            q = select(SourceAsset).order_by(SourceAsset.id.desc()).limit(min(limit, 500))
+            if status:
+                q = q.where(SourceAsset.status == status)
+            return [dict(id=a.id, name=a.name, category=a.category, kind=a.kind, status=a.status,
+                         reason=a.status_reason, rights=a.rights_status, event_date=a.event_date and a.event_date.isoformat(),
+                         opponent=a.opponent) for a in s.scalars(q)]
+
+    @app.post("/admin/assets/{asset_id}/rights/{status}", dependencies=[Depends(require_admin)])
+    def set_rights(asset_id: int, status: str) -> dict:
+        from fastapi import HTTPException
+
+        from hh.models import SourceAsset
+
+        if status not in ("unknown", "cleared", "restricted"):
+            raise HTTPException(400, "bad status")
+        with db.session_scope() as s:
+            a = s.get(SourceAsset, asset_id)
+            if not a:
+                raise HTTPException(404, "no such asset")
+            a.rights_status = status
+        return {"id": asset_id, "rights": status}
+
     @app.get("/admin/kill-switch", dependencies=[Depends(require_admin)])
     def get_kill() -> dict:
         with db.session_scope() as s:

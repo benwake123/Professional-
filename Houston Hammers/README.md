@@ -34,7 +34,7 @@ by checking it out; `python -m hh initdb` adds the tables it needs.
 | Commit | What it adds |
 |---|---|
 | Week 1 | Project foundation, credentials file, preflight checker, DB core, audit log, kill switch, admin API |
-| Week 2 | Drive ingestion, media storage, team knowledge DB (Sheets sync) |
+| Week 2 | Drive ingestion, media storage, durable job queue, team knowledge DB (Sheets sync) |
 | Week 3 | Approval state machine, Twilio SMS approval |
 | Week 4 | Instagram publishing, scheduler, publish worker |
 | Week 5 | Branded templates, rendering, captions |
@@ -54,3 +54,25 @@ by checking it out; `python -m hh initdb` adds the tables it needs.
 - `hh/flags.py` - emergency kill switch (`POST /admin/kill-switch/on`).
 - `hh/api/app.py` - FastAPI backend: `/healthz`, admin endpoints
   (header `X-Admin-Token`).
+
+## Week 2 contents (Drive ingestion, storage, knowledge DB)
+
+- `hh/drive.py`, `hh/ingest.py` - walks the Shared Drive (read-only), downloads
+  new/changed files, validates format + magic bytes, deduplicates by SHA-256,
+  categorizes by folder (`Incoming Content/<Match Footage|Practice|Photos|...>`),
+  reads optional filename metadata (`2026-03-14_vs_Dallas.mp4`), syncs
+  `Brand Assets`. Originals in Drive are never modified. Rights default to
+  `unknown` and must be marked `cleared` before use (`python -m hh asset-rights ID cleared`).
+- `hh/storage.py` - local disk or S3-compatible bucket.
+- `hh/jobs.py` - durable DB-backed job queue with retry/backoff (no Redis).
+- `hh/knowledge.py` - Google Sheet tabs `Games`, `Players`, `Sponsors`, `FAQs`
+  synced into verified tables, with FAQ freshness rules.
+
+Run daily (cron / Cloud Scheduler):
+
+```bash
+python -m hh ingest && python -m hh sync-sheets && python -m hh worker --once
+```
+
+Credentials needed: the `Google` section of `credentials.env`. Share the Shared
+Drive and the Sheet with the service account's email address.

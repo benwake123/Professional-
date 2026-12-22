@@ -63,7 +63,15 @@ def _instagram_live(s: Settings, client: httpx.Client) -> CheckResult:
     return CheckResult(name, OK, f"@{d.get('username')} {acct or ''}".strip(), 4)
 
 
-LIVE_CHECKS = {"twilio": _twilio_live, "instagram": _instagram_live}
+def _google_live(s: Settings, client: httpx.Client) -> CheckResult:
+    from hh.drive import GoogleDriveClient
+
+    name = "Google Drive / Sheets (live)"
+    folder = GoogleDriveClient(s).verify()
+    return CheckResult(name, OK, f"can read root folder {folder!r}", 2)
+
+
+LIVE_CHECKS = {"google": _google_live, "twilio": _twilio_live, "instagram": _instagram_live}
 
 
 def run_preflight(s: Settings, live: bool = False, client: httpx.Client | None = None) -> list[CheckResult]:
@@ -79,7 +87,7 @@ def run_preflight(s: Settings, live: bool = False, client: httpx.Client | None =
                 continue
             try:
                 results.append(fn(s, client))
-            except httpx.HTTPError as e:
+            except Exception as e:  # noqa: BLE001  network, auth or library errors
                 results.append(CheckResult(f"{FEATURE_GROUPS[key].label} (live)", ERROR, str(e), FEATURE_GROUPS[key].week))
     finally:
         if own:

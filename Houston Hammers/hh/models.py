@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from hh.util import utcnow
@@ -31,3 +31,112 @@ class SystemFlag(Base):
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+# ============================================================ Week 2 tables
+class SourceAsset(Base):
+    """An uploaded file from the Shared Drive. Originals are never modified."""
+    __tablename__ = "source_assets"
+    __table_args__ = (UniqueConstraint("drive_file_id", "revision", name="uq_asset_file_rev"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    drive_file_id: Mapped[str] = mapped_column(String(120), index=True)
+    revision: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str] = mapped_column(String(300))
+    drive_path: Mapped[str] = mapped_column(String(600), default="")
+    category: Mapped[str] = mapped_column(String(80), default="Uncategorized", index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="other")  # video | image | other
+    mime_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    storage_key: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    # new | stored | duplicate | invalid | ready
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    status_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # unknown | cleared | restricted  (unknown/restricted never auto-publish)
+    rights_status: Mapped[str] = mapped_column(String(20), default="unknown")
+    event_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    opponent: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    players: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    sponsor: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BrandAsset(Base):
+    """Logos, fonts, templates and licensed music from the Brand Assets folder."""
+    __tablename__ = "brand_assets"
+    __table_args__ = (UniqueConstraint("drive_file_id", name="uq_brand_file"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    drive_file_id: Mapped[str] = mapped_column(String(120))
+    revision: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(40))  # Logos | Fonts | Templates | Licensed Music
+    name: Mapped[str] = mapped_column(String(300))
+    storage_key: Mapped[str] = mapped_column(String(400))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Job(Base):
+    """Durable job queue (no Redis required)."""
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type: Mapped[str] = mapped_column(String(80), index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    dedupe_key: Mapped[str | None] = mapped_column(String(200), unique=True, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)  # queued|running|done|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    run_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Game(Base):
+    __tablename__ = "games"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), unique=True)  # from Sheet or date+opponent
+    starts_at: Mapped[datetime] = mapped_column(DateTime, index=True)  # naive UTC
+    timezone: Mapped[str] = mapped_column(String(60), default="America/Chicago")
+    opponent: Mapped[str] = mapped_column(String(120))
+    venue: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    ticket_url: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    broadcast_info: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    result: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    verified_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Player(Base):
+    __tablename__ = "players"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    number: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    position: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    instagram_handle: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Sponsor(Base):
+    __tablename__ = "sponsors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    tier: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    instagram_handle: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    obligations: Mapped[str | None] = mapped_column(Text, nullable=True)
+    disclosure_text: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Faq(Base):
+    __tablename__ = "faqs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    intent: Mapped[str] = mapped_column(String(80), unique=True)  # e.g. next_game, tickets, venue
+    question: Mapped[str] = mapped_column(String(300))
+    answer: Mapped[str] = mapped_column(Text)  # may contain {next_game_date} style placeholders (Week 6)
+    keywords: Mapped[str] = mapped_column(String(400), default="")
+    owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    max_age_days: Mapped[int] = mapped_column(Integer, default=30)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)

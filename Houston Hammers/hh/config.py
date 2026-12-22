@@ -163,8 +163,15 @@ class ApprovalTuning(BaseModel):
     expiry_hours: int = 24
 
 
+class IngestTuning(BaseModel):
+    incoming_folder: str = "Incoming Content"
+    brand_folder: str = "Brand Assets"
+    max_file_mb: int = 4096
+
+
 class Tuning(BaseModel):
     approval: ApprovalTuning = ApprovalTuning()
+    ingest: IngestTuning = IngestTuning()
     kill_switch_default: bool = False
 
 

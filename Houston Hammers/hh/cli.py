@@ -34,6 +34,65 @@ def cmd_initdb(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest(_: argparse.Namespace) -> int:
+    from hh.drive import GoogleDriveClient
+    from hh.ingest import run_ingest
+    from hh.storage import get_storage
+
+    s = get_settings()
+    if s.missing("google"):
+        print("Missing credentials:", ", ".join(s.missing("google")))
+        return 2
+    db.init_db()
+    with db.session_scope() as sess:
+        print(run_ingest(sess, GoogleDriveClient(s), get_storage(s)))
+    return 0
+
+
+def cmd_sync_sheets(_: argparse.Namespace) -> int:
+    from hh.knowledge import GoogleSheetsClient, sync_knowledge
+
+    s = get_settings()
+    if s.missing("sheets"):
+        print("Missing credentials:", ", ".join(s.missing("sheets")))
+        return 2
+    db.init_db()
+    with db.session_scope() as sess:
+        rep = sync_knowledge(sess, GoogleSheetsClient(s), s.timezone)
+    print(rep)
+    for e in rep.errors:
+        print("  -", e)
+    return 0
+
+
+def cmd_worker(a: argparse.Namespace) -> int:
+    import time
+
+    from hh import jobs
+    import hh.ingest  # noqa: F401  registers handlers
+
+    db.init_db()
+    if a.once:
+        print(f"ran {jobs.run_until_empty()} job(s)")
+        return 0
+    while True:
+        if not jobs.run_one():
+            time.sleep(a.interval)
+
+
+def cmd_asset_rights(a: argparse.Namespace) -> int:
+    from hh.models import SourceAsset
+
+    with db.session_scope() as sess:
+        asset = sess.get(SourceAsset, a.asset_id)
+        if not asset:
+            print("no such asset")
+            return 1
+        asset.rights_status = a.status
+        print(f"asset {asset.id} ({asset.name}) rights -> {a.status}")
+    return 0
+
+
 def cmd_serve(a: argparse.Namespace) -> int:
     import uvicorn
     uvicorn.run("hh.api.app:app", host=a.host, port=a.port, reload=a.reload)
@@ -58,6 +117,16 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=8000)
     sv.add_argument("--reload", action="store_true")
     sv.set_defaults(fn=cmd_serve)
+    sub.add_parser("ingest", help="pull new files from the Shared Drive").set_defaults(fn=cmd_ingest)
+    sub.add_parser("sync-sheets", help="sync staff Google Sheet into the database").set_defaults(fn=cmd_sync_sheets)
+    wk = sub.add_parser("worker", help="run the background job worker")
+    wk.add_argument("--once", action="store_true", help="drain the queue and exit")
+    wk.add_argument("--interval", type=float, default=5.0)
+    wk.set_defaults(fn=cmd_worker)
+    ar = sub.add_parser("asset-rights", help="set footage rights for an asset")
+    ar.add_argument("asset_id", type=int)
+    ar.add_argument("status", choices=["unknown", "cleared", "restricted"])
+    ar.set_defaults(fn=cmd_asset_rights)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p
 
