@@ -73,7 +73,7 @@ def test_dm_faq_shadow_then_live(session, st, faqs, monkeypatch):
     monkeypatch.setattr(config.get_tuning().comments, "mode", "live")
     g = DmGraph()
     dm.process_dm(session, st, ev("m2", "when is the next game? when do you play"), client=ig(st, g), now=NOW)
-    assert g.sent[0][0].endswith("/me/messages") and g.sent[0][1]["recipient"] == {"id": "U1"}
+    assert g.sent[0][0].endswith("/IGME/messages") and g.sent[0][1]["recipient"] == {"id": "U1"}
     assert session.scalar(select(DmMessage).where(DmMessage.mid == "m2")).status == "auto_replied"
 
 
@@ -183,3 +183,15 @@ def test_dashboard_locked_without_token(engine, monkeypatch):
         assert any("locked" in e.value for e in at.error)
     finally:
         config.get_settings.cache_clear()
+
+
+def test_subscribe_webhooks_and_dm_byte_limit(session, st, monkeypatch):
+    seen = []
+    c = InstagramClient(st, http=httpx.Client(transport=httpx.MockTransport(lambda r: (seen.append((r.url.path, r.content.decode())), httpx.Response(200, json={"success": True}))[1])))
+    assert c.subscribe_webhooks(["comments", "messages"])
+    assert seen[0][0].endswith("/IGME/subscribed_apps") and "comments%2Cmessages" in seen[0][1]
+    e = Escalation(source="dm", ref_id="U", username="u", text="x", category="refund", last_user_message_at=datetime.utcnow())
+    session.add(e)
+    session.commit()
+    out = handle_inbound(session, STAFF, f"REPLY {e.code} " + "é" * 600, st, NOW)      # 600 chars = 1200 bytes
+    assert "too long" in out[0].body and "bytes" in out[0].body

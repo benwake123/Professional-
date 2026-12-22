@@ -14,11 +14,31 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 
 
+def escape_unicode(body: bytes) -> bytes:
+    """Meta computes the signature over the payload with every non-ASCII character
+    written as a lowercase \\uXXXX escape (surrogate pairs above the BMP)."""
+    out = []
+    for ch in body.decode("utf-8", errors="replace"):
+        o = ord(ch)
+        if o < 128:
+            out.append(ch)
+        elif o < 0x10000:
+            out.append(f"\\u{o:04x}")
+        else:
+            o -= 0x10000
+            out.append(f"\\u{0xD800 + (o >> 10):04x}\\u{0xDC00 + (o & 0x3FF):04x}")
+    return "".join(out).encode()
+
+
 def valid_meta_signature(body: bytes, header: str | None, app_secret: str) -> bool:
+    """Accepts the signature over the raw bytes or over Meta's escaped-unicode form (emoji in comments)."""
     if not header or not header.startswith("sha256="):
         return False
-    expected = hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header[len("sha256="):])
+    given = header[len("sha256="):]
+    for candidate in (body, escape_unicode(body)):
+        if hmac.compare_digest(hmac.new(app_secret.encode(), candidate, hashlib.sha256).hexdigest(), given):
+            return True
+    return False
 
 
 @router.get("/webhooks/meta")
@@ -38,10 +58,11 @@ def extract_comment_events(payload: dict) -> list[dict]:
             if ch.get("field") not in ("comments", "live_comments"):
                 continue
             v = ch.get("value", {})
-            if not v.get("id"):
+            cid = v.get("id") or v.get("comment_id")   # key differs between Instagram Login and Facebook Login payloads
+            if not cid:
                 continue
             frm = v.get("from") or {}
-            events.append(dict(id=v["id"], text=v.get("text", ""), author_id=frm.get("id"), username=frm.get("username"),
+            events.append(dict(id=cid, text=v.get("text", ""), author_id=frm.get("id"), username=frm.get("username"),
                                media_id=(v.get("media") or {}).get("id"), parent_id=v.get("parent_id")))
     return events
 

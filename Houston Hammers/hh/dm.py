@@ -100,7 +100,7 @@ def process_dm(s: Session, st: Settings, p: dict, client: InstagramClient | None
             m.status, m.reply_text = "shadow_replied", (d.reply or "").replace(f"@{probe.username} ", "")
         else:
             try:
-                text = (d.reply or "")[: tun.dm.max_reply_chars]
+                text = (d.reply or "").encode("utf-8")[: tun.dm.max_reply_chars].decode("utf-8", errors="ignore")
                 client = client or InstagramClient(st, comments._token(s, st))
                 client.send_dm(m.sender_id, text)
                 m.status, m.reply_text = "auto_replied", text

@@ -234,8 +234,9 @@ def _reply_cmd(s: Session, phone: str, code: int | None, rest: str, st: Settings
     text = rest.strip()
     if not text:
         return [Outbound(phone, f"Usage: REPLY {e.code} <message>")]
-    if len(text) > REPLY_LIMITS.get(e.source, COMMENT_LIMIT):
-        return [Outbound(phone, f"Message too long ({len(text)}/{REPLY_LIMITS.get(e.source, COMMENT_LIMIT)}).")]
+    size = len(text.encode("utf-8")) if e.source == "dm" else len(text)   # Meta limits DMs to 1000 BYTES
+    if size > REPLY_LIMITS.get(e.source, COMMENT_LIMIT):
+        return [Outbound(phone, f"Message too long ({size}/{REPLY_LIMITS.get(e.source, COMMENT_LIMIT)}{' bytes' if e.source == 'dm' else ''}).")]
     who = staff_map(st).get(phone, phone[-4:])
     claim = s.execute(update(Escalation).where(Escalation.id == e.id, Escalation.status == "open")
                       .values(status="replying", claimed_by=who))

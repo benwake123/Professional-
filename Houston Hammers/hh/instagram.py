@@ -114,7 +114,7 @@ class InstagramClient:
     # ---- direct messages (optional module) ------------------------------------
     def send_dm(self, recipient_id: str, text: str) -> str | None:
         """Reply to a user who messaged us. Meta only allows this inside the response window."""
-        who = self.st.facebook_page_id if self.st.instagram_login_mode == "facebook" else "me"
+        who = self.st.facebook_page_id if self.st.instagram_login_mode == "facebook" else self.user_id
         try:
             r = self.http.post(f"{self.base}/{who}/messages", params={"access_token": self.token},
                                json={"recipient": {"id": recipient_id}, "message": {"text": text}})
@@ -124,3 +124,9 @@ class InstagramClient:
             err = (r.json().get("error", {}) if r.headers.get("content-type", "").startswith("application/json") else {})
             raise GraphError(r.status_code, err.get("code"), err.get("error_subcode"), err.get("message", r.text[:200]))
         return r.json().get("message_id")
+
+    # ---- webhook subscription -----------------------------------------------------
+    def subscribe_webhooks(self, fields: list[str]) -> bool:
+        """POST /<IG_ID>/subscribed_apps?subscribed_fields=comments,messages"""
+        who = self.st.facebook_page_id if self.st.instagram_login_mode == "facebook" else self.user_id
+        return bool(self._call("POST", f"{who}/subscribed_apps", subscribed_fields=",".join(fields)).get("success", True))

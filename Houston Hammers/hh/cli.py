@@ -354,6 +354,19 @@ def cmd_check_production(_: argparse.Namespace) -> int:
     return 1 if probs else 0
 
 
+def cmd_subscribe_webhooks(a: argparse.Namespace) -> int:
+    """Subscribe the Instagram account to webhook fields (run once after the token is set)."""
+    from hh.instagram import InstagramClient
+
+    s_ = get_settings()
+    if s_.missing("instagram"):
+        print("Missing credentials:", ", ".join(s_.missing("instagram")))
+        return 2
+    fields = a.fields.split(",")
+    print("subscribed" if InstagramClient(s_).subscribe_webhooks(fields) else "failed", fields)
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
     from hh import comments, dm, pipeline, publisher, scheduler  # noqa: F401
 
@@ -463,6 +476,9 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--days", type=int, default=30)
     stt.set_defaults(fn=cmd_stats)
     sub.add_parser("check-production", help="verify security settings before going live").set_defaults(fn=cmd_check_production)
+    sw = sub.add_parser("subscribe-webhooks", help="subscribe the Instagram account to webhook fields")
+    sw.add_argument("--fields", default="comments")
+    sw.set_defaults(fn=cmd_subscribe_webhooks)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

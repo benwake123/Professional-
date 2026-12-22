@@ -294,3 +294,22 @@ def test_meta_webhook_signature_and_enqueue_dedupe(client):
     with db.session_scope() as s:
         jobs_ = s.scalars(select(Job).where(Job.type == "process_comment")).all()
         assert len(jobs_) == 1 and jobs_[0].payload["username"] == "fan9"
+
+
+def test_signature_accepts_meta_escaped_unicode_payload(client):
+    """Meta signs the payload with non-ASCII characters written as \\uXXXX; emoji in comments must still verify."""
+    from hh.api.meta_webhook import escape_unicode
+    payload = json.loads(json.dumps(PAYLOAD))
+    payload["entry"][0]["changes"][0]["value"]["text"] = "Let's go Hammers \U0001F528\U0001F525 caf\u00e9"
+    body = json.dumps(payload, ensure_ascii=False).encode()
+    assert b"\\ud83d\\udd28" in escape_unicode(body) and b"caf\\u00e9" in escape_unicode(body)
+    sig = "sha256=" + hmac.new(b"appsecret", escape_unicode(body), hashlib.sha256).hexdigest()
+    assert client.post("/webhooks/meta", content=body, headers={"X-Hub-Signature-256": sig}).status_code == 200
+
+
+def test_comment_payload_variants():
+    from hh.api.meta_webhook import extract_comment_events
+    fb = {"entry": [{"changes": [{"field": "comments", "value": {"comment_id": "c1", "text": "hi", "from": {"id": "1", "username": "u"},
+                                                                  "media": {"id": "m"}, "parent_id": "p"}}]}]}
+    ev = extract_comment_events(fb)
+    assert ev[0]["id"] == "c1" and ev[0]["parent_id"] == "p"
