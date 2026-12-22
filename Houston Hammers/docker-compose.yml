@@ -1,0 +1,28 @@
+# Local/self-hosted production-like stack:  docker compose up -d
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_USER: hh, POSTGRES_PASSWORD: change-me, POSTGRES_DB: hh}
+    volumes: [pgdata:/var/lib/postgresql/data]
+  web:
+    build: .
+    env_file: credentials.env
+    environment: {DATABASE_URL: "postgresql+psycopg://hh:change-me@db/hh", HH_ENV: production}
+    ports: ["8000:8000"]
+    depends_on: [db]
+    volumes: [media:/app/data]
+  worker:
+    build: .
+    command: ["python", "-m", "hh", "worker"]
+    env_file: credentials.env
+    environment: {DATABASE_URL: "postgresql+psycopg://hh:change-me@db/hh", HH_ENV: production}
+    depends_on: [db]
+    volumes: [media:/app/data]
+  ingest:   # daily Drive + Sheet sync (or trigger from Cloud Scheduler / cron)
+    build: .
+    command: ["sh", "-c", "while true; do python -m hh ingest; python -m hh sync-sheets; sleep 86400; done"]
+    env_file: credentials.env
+    environment: {DATABASE_URL: "postgresql+psycopg://hh:change-me@db/hh", HH_ENV: production}
+    depends_on: [db]
+    volumes: [media:/app/data]
+volumes: {pgdata: {}, media: {}}

@@ -8,6 +8,7 @@ from hh import __version__
 from hh import db
 from hh.config import get_settings
 from hh.flags import kill_switch_on, set_kill_switch
+from hh.hardening import SecurityMiddleware, production_problems
 from hh.preflight import run_preflight
 from hh.security import require_admin
 
@@ -15,10 +16,18 @@ from hh.security import require_admin
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        st = get_settings()
+        if st.is_production:
+            problems = [p for p in production_problems(st) if not p.startswith(("DATABASE_URL is SQLite", "STORAGE_BACKEND=local"))]
+            if problems:
+                raise RuntimeError("Refusing to start in production:\n - " + "\n - ".join(problems))
         db.init_db()
         yield
 
-    app = FastAPI(title="Houston Hammers Automation", version=__version__, lifespan=lifespan)
+    prod = get_settings().is_production
+    app = FastAPI(title="Houston Hammers Automation", version=__version__, lifespan=lifespan,
+                  docs_url=None if prod else "/docs", redoc_url=None, openapi_url=None if prod else "/openapi.json")
+    app.add_middleware(SecurityMiddleware)
 
     @app.get("/healthz")
     def healthz() -> dict:

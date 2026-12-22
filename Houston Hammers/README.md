@@ -33,7 +33,7 @@ by checking it out; `python -m hh initdb` adds the tables it needs.
 
 | Commit | What it adds |
 |---|---|
-| Week 1 | Project foundation, credentials file, preflight checker, DB core, audit log, kill switch, admin API |
+| Week 1 | Foundation, credentials file, preflight checker, DB core, audit log, kill switch, admin API |
 | Week 2 | Drive ingestion, media storage, durable job queue, team knowledge DB (Sheets sync) |
 | Week 3 | Approval state machine, Twilio SMS approval |
 | Week 4 | Instagram publishing, scheduler, publish worker |
@@ -258,3 +258,17 @@ python -m hh fetch-metrics
   sensitive-topic rules as comments; staff `REPLY <id>` is checked against the
   24 h response window at send time; SMS shows `user...1234`, not names; message
   text is erased after 30 days.
+
+## Week 10 contents (security, deployment, handover)
+
+- `hh/hardening.py` - log redaction (tokens, secrets, phone numbers; httpx URL logging silenced because
+  it would print `access_token=`), rate limiting (admin brute-force protection), security headers, API docs
+  disabled in production, startup refusal in production when secrets/HTTPS/approvers are missing.
+  `python -m hh check-production` lists what to fix before going live.
+- `hh/backup.py` - `python -m hh backup` / `restore` (SQLite online backup with integrity check; `pg_dump` for PostgreSQL).
+- Retention: SMS bodies 90 days, finished jobs 30 days, DM text 30 days; originals and decisions kept.
+- `python -m hh stats` - publish success rate, duplicate posts, approval rate, time to decision, auto-reply counts.
+- `Dockerfile` (non-root, healthcheck), `docker-compose.yml` (web + worker + ingest + Postgres).
+- Docs: [docs/ACCESS_CHECKLIST.md](docs/ACCESS_CHECKLIST.md) (what to request, where it goes),
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/GO_LIVE_CHECKLIST.md](docs/GO_LIVE_CHECKLIST.md),
+  [docs/HANDOVER.md](docs/HANDOVER.md).

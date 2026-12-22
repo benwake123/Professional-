@@ -95,3 +95,30 @@ def health(st: Settings) -> list[dict]:
 
 def toggle_kill_switch(s: Session, on: bool) -> None:
     set_kill_switch(s, on, "dashboard")
+
+
+def kpis(s: Session, days: int = 30) -> dict:
+    """The success measures from the plan: publish success, duplicates, processing time, approval, auto-reply accuracy."""
+    since = utcnow() - timedelta(days=days)
+    ds = list(s.scalars(select(Draft).where(Draft.created_at >= since)))
+    decided = [d for d in ds if d.status in ("approved", "publishing", "published", "publish_failed", "rejected")]
+    approved = [d for d in decided if d.status != "rejected"]
+    attempted = [d for d in ds if d.status in ("published", "publish_failed")]
+    published = [d for d in ds if d.status == "published"]
+    media_ids = [d.instagram_media_id for d in published if d.instagram_media_id]
+    mins = [(d.decided_at - d.created_at).total_seconds() / 60 for d in decided if d.decided_at]
+    cs = list(s.scalars(select(Comment).where(Comment.received_at >= since)))
+    auto = [c for c in cs if c.status == "auto_replied"]
+    return {
+        "window_days": days,
+        "drafts": len(ds),
+        "approval_rate": round(len(approved) / len(decided), 3) if decided else None,
+        "publish_success_rate": round(len(published) / len(attempted), 3) if attempted else None,
+        "duplicate_posts": len(media_ids) - len(set(media_ids)),
+        "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
+        "comments": len(cs),
+        "auto_replies": len(auto),
+        "shadow_replies_to_review": sum(1 for c in cs if c.status == "shadow_replied"),
+        "escalated": sum(1 for c in cs if c.status == "escalated"),
+        "note": "Incorrect auto-replies must be counted by a human reviewing shadow/auto replies; flag them and divide by auto_replies.",
+    }

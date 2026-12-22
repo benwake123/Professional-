@@ -316,6 +316,44 @@ def cmd_fetch_metrics(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from hh import backup
+
+    print("Backup written:", backup.backup(get_settings(), Path(a.dir)))
+    return 0
+
+
+def cmd_restore(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from hh import backup
+
+    backup.restore(get_settings(), Path(a.file))
+    print("Restored. Restart the app and worker.")
+    return 0
+
+
+def cmd_stats(a: argparse.Namespace) -> int:
+    import json
+
+    from hh import dashboard_data
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print(json.dumps(dashboard_data.kpis(sess, a.days), indent=2, default=str))
+    return 0
+
+
+def cmd_check_production(_: argparse.Namespace) -> int:
+    from hh.hardening import production_problems
+
+    probs = production_problems(get_settings())
+    print("\n".join(f"[!] {p}" for p in probs) or "Production checks passed.")
+    return 1 if probs else 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
     from hh import comments, dm, pipeline, publisher, scheduler  # noqa: F401
 
@@ -415,6 +453,16 @@ def build_parser() -> argparse.ArgumentParser:
     tr.set_defaults(fn=cmd_train)
     sub.add_parser("learn-report", help="rejection reasons, approval rates, engagement").set_defaults(fn=cmd_learn_report)
     sub.add_parser("fetch-metrics", help="pull Instagram insights for published posts").set_defaults(fn=cmd_fetch_metrics)
+    bk = sub.add_parser("backup", help="back up the database")
+    bk.add_argument("--dir", default="backups")
+    bk.set_defaults(fn=cmd_backup)
+    rs = sub.add_parser("restore", help="restore a SQLite backup")
+    rs.add_argument("file")
+    rs.set_defaults(fn=cmd_restore)
+    stt = sub.add_parser("stats", help="success measures: publish rate, duplicates, approval rate, ...")
+    stt.add_argument("--days", type=int, default=30)
+    stt.set_defaults(fn=cmd_stats)
+    sub.add_parser("check-production", help="verify security settings before going live").set_defaults(fn=cmd_check_production)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

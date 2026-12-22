@@ -33,3 +33,25 @@ def tick() -> None:
             fn()
         except Exception:  # noqa: BLE001
             log.exception("scheduled task %s failed", fn.__name__)
+
+
+@task
+def retention_cleanup() -> None:
+    """Daily: drop old SMS bodies and finished jobs (originals and decisions are kept)."""
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import delete
+
+    from hh.models import Job, SmsMessage, SystemFlag
+    from hh.util import utcnow
+
+    now = utcnow()
+    with db.session_scope() as s:
+        row = s.get(SystemFlag, "retention_last_run") or SystemFlag(key="retention_last_run", value="")
+        if row.value and now - datetime.fromisoformat(row.value) < timedelta(hours=24):
+            return
+        for m in s.query(SmsMessage).filter(SmsMessage.at < now - timedelta(days=90), SmsMessage.body != "").all():
+            m.body = ""
+        s.execute(delete(Job).where(Job.status == "done", Job.finished_at < now - timedelta(days=30)))
+        row.value = now.isoformat()
+        s.add(row)
