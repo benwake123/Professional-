@@ -57,6 +57,32 @@ def create_app() -> FastAPI:
             a.rights_status = status
         return {"id": asset_id, "rights": status}
 
+    @app.get("/admin/comments", dependencies=[Depends(require_admin)])
+    def comments(status: str | None = None, limit: int = 100) -> list[dict]:
+        from sqlalchemy import select
+
+        from hh.models import Comment
+
+        with db.session_scope() as s:
+            q = select(Comment).order_by(Comment.id.desc()).limit(min(limit, 500))
+            if status:
+                q = q.where(Comment.status == status)
+            return [dict(id=c.id, user=c.username, text=c.text, intent=c.intent, confidence=c.confidence, status=c.status,
+                         reason=c.reason, reply=c.reply_text) for c in s.scalars(q)]
+
+    @app.get("/admin/escalations", dependencies=[Depends(require_admin)])
+    def escalations(status: str | None = None) -> list[dict]:
+        from sqlalchemy import select
+
+        from hh.models import Escalation
+
+        with db.session_scope() as s:
+            q = select(Escalation).order_by(Escalation.id.desc()).limit(200)
+            if status:
+                q = q.where(Escalation.status == status)
+            return [dict(code=e.code, source=e.source, user=e.username, category=e.category, text=e.text, status=e.status,
+                         claimed_by=e.claimed_by, reply=e.reply_text) for e in s.scalars(q)]
+
     @app.get("/admin/kill-switch", dependencies=[Depends(require_admin)])
     def get_kill() -> dict:
         with db.session_scope() as s:
@@ -71,7 +97,10 @@ def create_app() -> FastAPI:
 
     from hh.api.sms_webhook import router as sms_router
 
+    from hh.api.meta_webhook import router as meta_router
+
     app.include_router(sms_router)
+    app.include_router(meta_router)
     return app
 
 

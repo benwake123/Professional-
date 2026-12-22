@@ -156,3 +156,28 @@ python -m hh status
 ```
 
 Not included yet: automatic subtitles from speech-to-text and intro/outro bumpers.
+
+## Week 6 contents (comments, FAQ answers, escalation)
+
+- `POST /webhooks/meta` (+ `GET` verification handshake) - signature-verified
+  (`X-Hub-Signature-256`), de-duplicated, queued. In the Meta app, subscribe the
+  Instagram object to the **comments** field with callback
+  `<HH_PUBLIC_BASE_URL>/webhooks/meta` and the `META_WEBHOOK_VERIFY_TOKEN`.
+- `hh/classifier.py` - rules for sensitive categories (sponsorship, partnership,
+  media, complaint, injury, controversy, refund), spam, FAQ keywords. Optional LLM
+  second opinion may only agree or veto; comments are passed as quoted data.
+- `hh/comments.py` - auto-reply **only** for FAQ intents with fresh verified data,
+  confidence >= 0.90, no sensitive category, top-level comment, under the hourly
+  cap, kill switch off. Answers use placeholders filled from the Games table
+  (`{next_game_date}`, `{next_game_time}`, `{next_game_opponent}`,
+  `{next_game_venue}`, `{ticket_url}`, `{team}`); missing/stale data escalates.
+  **Default mode is `shadow`**: it records the reply it would send and sends
+  nothing. Review with `GET /admin/comments?status=shadow_replied`, then set
+  `comments: {mode: live}` in `config/settings.yaml`. Spam is flagged, never deleted.
+- Escalation by SMS to `ESCALATION_PHONES`: `HH inquiry #2081 ...`. Staff reply
+  `REPLY 2081 <message>` (posted verbatim, first responder wins, others are told),
+  `IGNORE 2081`, `INBOX`. Unanswered inquiries get reminders.
+- `python -m hh classify "When is the next game?"` dry-runs the bot.
+
+FAQ placeholders and `Verified`/`Max Age Days` columns in the FAQs Sheet tab control
+whether an answer may be used automatically.

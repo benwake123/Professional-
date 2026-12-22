@@ -206,7 +206,21 @@ class AutoDraftTuning(BaseModel):
     match_result: bool = False
 
 
+class CommentTuning(BaseModel):
+    mode: str = "shadow"                 # shadow = log what WOULD be sent; live = actually reply
+    auto_reply_threshold: float = 0.90
+    max_auto_replies_per_hour: int = 20
+    max_game_data_age_days: int = 14
+    engagement_replies: bool = False     # optional replies to compliments
+    engagement_every_n: int = 3
+    engagement_templates: list[str] = ["Thanks for the support! \U0001F528", "Appreciate you! See you at the next one!",
+                                       "Hammer time! Thanks for the love \U0001F64C"]
+    escalation_reminder_hours: int = 6
+    extra_sensitive_keywords: dict[str, list[str]] = {}   # category -> extra keywords
+
+
 class Tuning(BaseModel):
+    comments: CommentTuning = CommentTuning()
     render: RenderTuning = RenderTuning()
     ai: AiTuning = AiTuning()
     auto_drafts: AutoDraftTuning = AutoDraftTuning()

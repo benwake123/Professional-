@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
+    import hh.approvals, hh.comments, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -165,8 +165,24 @@ def cmd_status(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_classify(a: argparse.Namespace) -> int:
+    """Dry run: show what the comment bot would do with a comment. Sends nothing."""
+    from hh import comments
+    from hh.models import Comment
+    from hh.util import utcnow
+
+    s_ = get_settings()
+    db.init_db()
+    with db.session_scope() as sess:
+        c = Comment(ig_comment_id="dry-run", username=a.user, text=a.text, parent_id=None)
+        d = comments.decide(sess, s_, c, utcnow())
+        print(f"action={d.action} intent={d.intent} confidence={d.confidence} category={d.category}\nreason={d.reason}\nreply={d.reply}")
+        sess.rollback()
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
-    from hh import pipeline, publisher, scheduler  # noqa: F401
+    from hh import comments, pipeline, publisher, scheduler  # noqa: F401
 
     db.init_db()
     scheduler.tick()
@@ -233,6 +249,10 @@ def build_parser() -> argparse.ArgumentParser:
     mr.add_argument("--sponsor")
     mr.set_defaults(fn=cmd_make_reel)
     sub.add_parser("status", help="list recent drafts").set_defaults(fn=cmd_status)
+    cl = sub.add_parser("classify", help="dry-run the comment bot on a sample comment")
+    cl.add_argument("text")
+    cl.add_argument("--user", default="fan")
+    cl.set_defaults(fn=cmd_classify)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

@@ -229,3 +229,47 @@ class AiUsage(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+# ============================================================ Week 6 tables
+class Comment(Base):
+    __tablename__ = "comments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ig_comment_id: Mapped[str] = mapped_column(String(80), unique=True)
+    media_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    parent_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    author_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    username: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    intent: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    category: Mapped[str | None] = mapped_column(String(40), nullable=True)  # sensitive category
+    # new | auto_replied | shadow_replied | escalated | ignored | spam | staff_replied | failed
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Escalation(Base):
+    """A conversation a human must answer. Referenced in SMS as an inquiry ID."""
+    __tablename__ = "escalations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(10), default="comment")  # comment | dm
+    ref_id: Mapped[str] = mapped_column(String(80))       # IG comment id, or IG-scoped user id for DMs
+    username: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(40), default="unknown")
+    post_context: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open | replying | replied | closed
+    claimed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def code(self) -> int:
+        return 2000 + self.id
