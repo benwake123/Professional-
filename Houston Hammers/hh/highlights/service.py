@@ -21,7 +21,7 @@ from hh.storage import Storage, get_storage
 from hh.util import utcnow
 
 log = logging.getLogger(__name__)
-HARD_REASONS = ("footage rights", "low confidence", "low AI confidence", "unusable", "no audio")
+HARD_REASONS = ("footage rights", "low confidence", "low AI confidence", "unusable", "no audio", "our team not")
 
 
 def candidates_from_signals(v: VideoSignals, a: AudioSignals, cal: Calibration | None = None) -> list[Scored]:
@@ -60,11 +60,30 @@ def classify_candidate(c: Scored, rights_ok: bool) -> tuple[str, list[str]]:
     return "skipped", reasons
 
 
-def analyze_file(path: Path, exe: str | None = None) -> list[Scored]:
+def apply_team_filter(scored: list[Scored], path: Path, exe: str, jerseys=None) -> None:
+    """Annotate candidates with which team is on screen; flag clips where OUR team is not clearly visible."""
+    from hh.highlights import team
+    from hh.render.brand import load_brand
+
+    j = jerseys or load_brand().jerseys
+    if not j.ours:
+        return                     # not configured: no team filtering
+    for sc in scored:
+        frames = team.sample_frames(exe, path, sc.start, sc.end, 10)
+        st = team.classify(frames, j.ours, j.opponent, j.tolerance)
+        sc.raw["team_share"], sc.raw["team_visible"] = st.team_share, st.team_visible
+        if st.team_visible < j.min_visible:
+            sc.flags.append(f"our team not clearly visible ({st.team_visible:.0%} of frames)")
+
+
+def analyze_file(path: Path, exe: str | None = None, with_team: bool = True) -> list[Scored]:
     exe = exe or ffmpeg_exe()
     v = extract_video_signals(exe, path, get_tuning().highlights.analysis_fps)
     a = extract_audio_signals(exe, path)
-    return candidates_from_signals(v, a)
+    scored = candidates_from_signals(v, a)
+    if with_team:
+        apply_team_filter(scored, path, exe)
+    return scored
 
 
 def analyze_asset(s: Session, st: Settings, storage: Storage, asset_id: int) -> list[Candidate]:

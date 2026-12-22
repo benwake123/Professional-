@@ -367,6 +367,52 @@ def cmd_subscribe_webhooks(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_team_check(a: argparse.Namespace) -> int:
+    """Show which team is detected in a time range; --colors lists dominant jersey colours to put in brand.yaml."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from hh.highlights import team
+    from hh.render.brand import load_brand
+    from hh.render.video import ffmpeg_exe
+
+    exe, p = ffmpeg_exe(), Path(a.file)
+    frames = team.sample_frames(exe, p, a.start, a.end, a.frames)
+    if a.colors:
+        for hexc, share in team.dominant_colors(frames, a.k):
+            print(hexc, share)
+        return 0
+    j = load_brand().jerseys
+    st = team.classify(frames, j.ours, j.opponent, j.tolerance)
+    print(f"our_share={st.team_share} our_visible={st.team_visible} our_px={st.ours_px} opp_px={st.opp_px}")
+    return 0
+
+
+def cmd_export_review(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from hh.highlights.review import export_review
+    from hh.storage import get_storage
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print("Wrote", export_review(sess, get_storage(get_settings()), a.asset_id, Path(a.dir), a.n))
+    print("Watch each clip, fill the `label` column (1 = good highlight, 0 = not), then run: python -m hh import-labels", Path(a.dir) / "labels.csv")
+    return 0
+
+
+def cmd_import_labels(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from hh.highlights.review import import_labels
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print(import_labels(sess, Path(a.csv)))
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
     from hh import comments, dm, pipeline, publisher, scheduler  # noqa: F401
 
@@ -479,6 +525,22 @@ def build_parser() -> argparse.ArgumentParser:
     sw = sub.add_parser("subscribe-webhooks", help="subscribe the Instagram account to webhook fields")
     sw.add_argument("--fields", default="comments")
     sw.set_defaults(fn=cmd_subscribe_webhooks)
+    tc = sub.add_parser("team-check", help="which team is on screen in a time range (jersey colours from brand.yaml)")
+    tc.add_argument("file")
+    tc.add_argument("--start", type=float, default=0)
+    tc.add_argument("--end", type=float, default=30)
+    tc.add_argument("--frames", type=int, default=12)
+    tc.add_argument("--colors", action="store_true", help="print dominant foreground colours instead")
+    tc.add_argument("--k", type=int, default=8)
+    tc.set_defaults(fn=cmd_team_check)
+    er = sub.add_parser("export-review", help="cut preview clips + labels.csv for human labeling")
+    er.add_argument("asset_id", type=int)
+    er.add_argument("--dir", default="review")
+    er.add_argument("-n", type=int, default=30)
+    er.set_defaults(fn=cmd_export_review)
+    il = sub.add_parser("import-labels", help="load a filled-in labels.csv")
+    il.add_argument("csv")
+    il.set_defaults(fn=cmd_import_labels)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

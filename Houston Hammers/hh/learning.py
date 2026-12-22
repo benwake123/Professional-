@@ -44,16 +44,19 @@ class Row:
 
 
 def build_dataset(s: Session) -> list[Row]:
+    """One row per human-judged candidate: a direct review label wins, otherwise the outcome of its draft."""
     rows: list[Row] = []
-    q = (select(Candidate, Draft, SourceAsset).join(Draft, Draft.id == Candidate.draft_id)
-         .join(SourceAsset, SourceAsset.id == Candidate.asset_id))
+    q = (select(Candidate, Draft, SourceAsset).join(SourceAsset, SourceAsset.id == Candidate.asset_id)
+         .outerjoin(Draft, Draft.id == Candidate.draft_id))
     for c, d, a in s.execute(q):
-        if d.status in POSITIVE:
+        if c.label is not None:
+            y = int(c.label)
+        elif d is not None and d.status in POSITIVE:
             y = 1
-        elif d.status in NEGATIVE:
+        elif d is not None and d.status in NEGATIVE:
             y = 0
         else:
-            continue  # pending / held / expired: no human verdict -> no label
+            continue  # pending / held / expired / never reviewed: no human verdict -> no label
         when = (a.event_date or a.created_at).timestamp()
         rows.append(Row(c.id, c.asset_id, when, candidate_vector(c), y))
     return rows

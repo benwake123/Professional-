@@ -21,12 +21,20 @@ class Colors(BaseModel):
     muted: str = "#B8C2D0"
 
 
+class Jerseys(BaseModel):
+    ours: list[str] = []          # hex colours of OUR jerseys, e.g. ["#102247"]
+    opponent: list[str] = []      # hex colours of opponents (add each opponent's shirt colour)
+    tolerance: float = 60.0       # max RGB distance for a pixel to count
+    min_visible: float = 0.4      # fraction of sampled frames that must show our jersey
+
+
 class BrandConfig(BaseModel):
     team_name: str = "Houston Hammers"
     handle: str = ""
     sport: str = ""
     tone: str = "energetic, proud, fan-friendly"
     colors: Colors = Colors()
+    jerseys: Jerseys = Jerseys()
     logo_file: str = ""
     font_file: str = ""
     default_hashtags: list[str] = ["#HoustonHammers"]

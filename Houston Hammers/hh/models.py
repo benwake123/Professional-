@@ -297,6 +297,9 @@ class Candidate(Base):
     ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Direct human verdict from review sheets (1 = good highlight, 0 = not). Takes precedence over draft outcomes.
+    label: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    label_source: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
 
 # ============================================================ Week 8 tables

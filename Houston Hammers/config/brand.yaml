@@ -10,6 +10,11 @@ colors:                    # PLACEHOLDERS - replace with brand colours
   secondary: "#F2B705"
   text: "#FFFFFF"
   muted: "#B8C2D0"
+jerseys:                   # how the system tells OUR team from opponents (colour based; see hh/highlights/team.py)
+  ours: []                 # hex colours of our jerseys, e.g. ["#102247"]. Find them: python -m hh team-check VIDEO --colors
+  opponent: []             # hex colours of opponents' shirts
+  tolerance: 60            # how close (RGB distance) a pixel must be to count
+  min_visible: 0.4         # clips where our jersey is visible in fewer frames than this go to human review
 logo_file: ""              # filename in Drive: Brand Assets/Logos (transparent PNG preferred)
 font_file: ""              # filename in Drive: Brand Assets/Fonts (.ttf/.otf); blank = built-in font
 default_hashtags: ["#HoustonHammers"]
