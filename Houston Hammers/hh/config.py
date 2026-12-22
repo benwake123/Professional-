@@ -258,7 +258,15 @@ class LearningTuning(BaseModel):
     precision_k: int = 5
 
 
+class DmTuning(BaseModel):
+    enabled: bool = False           # optional module: needs instagram_business_manage_messages
+    window_hours: int = 24          # Meta only allows replies shortly after the user's last message
+    retention_days: int = 30        # message text is erased after this
+    max_reply_chars: int = 1000
+
+
 class Tuning(BaseModel):
+    dm: DmTuning = DmTuning()
     learning: LearningTuning = LearningTuning()
     highlights: HighlightTuning = HighlightTuning()
     comments: CommentTuning = CommentTuning()

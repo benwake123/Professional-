@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.comments, hh.highlights.service, hh.metrics, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
+    import hh.approvals, hh.comments, hh.dm, hh.highlights.service, hh.metrics, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -317,7 +317,7 @@ def cmd_fetch_metrics(_: argparse.Namespace) -> int:
 
 
 def cmd_tick(_: argparse.Namespace) -> int:
-    from hh import comments, pipeline, publisher, scheduler  # noqa: F401
+    from hh import comments, dm, pipeline, publisher, scheduler  # noqa: F401
 
     db.init_db()
     scheduler.tick()

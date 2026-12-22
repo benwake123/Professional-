@@ -269,6 +269,7 @@ class Escalation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     replied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_user_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # DM response-window clock
 
     @property
     def code(self) -> int:
@@ -328,3 +329,20 @@ class PostMetrics(Base):
     views: Mapped[int | None] = mapped_column(Integer, nullable=True)
     engagement_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+# ============================================================ Week 9 tables
+class DmMessage(Base):
+    """Incoming Instagram direct messages (optional module). Text is purged after the retention period."""
+    __tablename__ = "dm_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mid: Mapped[str] = mapped_column(String(120), unique=True)
+    sender_id: Mapped[str] = mapped_column(String(80), index=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    intent: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="new")  # new|shadow_replied|auto_replied|escalated|ignored|spam|failed
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escalation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

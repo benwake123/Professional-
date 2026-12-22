@@ -110,3 +110,17 @@ class InstagramClient:
     # ---- comments / messaging (used from Week 6 on) -------------------------
     def reply_to_comment(self, comment_id: str, text: str) -> str:
         return self._call("POST", f"{comment_id}/replies", message=text)["id"]
+
+    # ---- direct messages (optional module) ------------------------------------
+    def send_dm(self, recipient_id: str, text: str) -> str | None:
+        """Reply to a user who messaged us. Meta only allows this inside the response window."""
+        who = self.st.facebook_page_id if self.st.instagram_login_mode == "facebook" else "me"
+        try:
+            r = self.http.post(f"{self.base}/{who}/messages", params={"access_token": self.token},
+                               json={"recipient": {"id": recipient_id}, "message": {"text": text}})
+        except httpx.TransportError as e:
+            raise GraphError(599, None, None, f"network error: {e}") from e
+        if r.status_code >= 400:
+            err = (r.json().get("error", {}) if r.headers.get("content-type", "").startswith("application/json") else {})
+            raise GraphError(r.status_code, err.get("code"), err.get("error_subcode"), err.get("message", r.text[:200]))
+        return r.json().get("message_id")

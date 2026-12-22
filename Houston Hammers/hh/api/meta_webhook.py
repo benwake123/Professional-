@@ -58,7 +58,7 @@ async def receive(request: Request) -> dict:
         payload = json.loads(body)
     except ValueError:
         raise HTTPException(400, "bad json")
-    from hh import comments  # noqa: F401  registers handler/commands
+    from hh import comments, dm  # noqa: F401  register handlers/commands
 
     with db.session_scope() as s:
         for ev in extract_comment_events(payload):

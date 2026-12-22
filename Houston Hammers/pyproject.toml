@@ -23,7 +23,7 @@ dependencies = [
 drive = ["google-api-python-client>=2.100", "google-auth>=2.23"]
 media = ["pillow>=10.0", "numpy>=1.26"]
 vision = ["opencv-python-headless>=4.9", "scenedetect>=0.6", "librosa>=0.10", "scipy>=1.11"]
-dashboard = ["streamlit>=1.33"]
+dashboard = ["streamlit>=1.33", "pandas>=2.0"]
 learn = ["scikit-learn>=1.4"]
 s3 = ["boto3>=1.34"]
 postgres = ["psycopg[binary]>=3.1"]

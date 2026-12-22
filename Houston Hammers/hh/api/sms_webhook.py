@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from hh import config, db
-from hh import comments, publisher  # noqa: F401  register RETRY, REPLY, IGNORE, INBOX commands
+from hh import comments, dm, publisher  # noqa: F401  register RETRY, REPLY, IGNORE, INBOX commands + DM sender
 from hh.models import Draft, SmsMessage
 from hh.sms import deliver, get_sender, valid_twilio_signature
 from hh.sms_router import handle_inbound

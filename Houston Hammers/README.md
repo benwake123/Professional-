@@ -243,3 +243,18 @@ python -m hh train           # needs >= 30 reviewed clips from >= 2 matches
 python -m hh learn-report    # rejection reasons, approval rates, engagement
 python -m hh fetch-metrics
 ```
+
+## Week 9 contents (dashboard, optional DM module)
+
+- `dashboard/app.py` (Streamlit, `pip install streamlit`; run `streamlit run dashboard/app.py`)
+  - token login with `HH_ADMIN_TOKEN` (locked if unset). Pages: overview with the
+  **kill switch**, drafts, footage & rights (mark `cleared`/`restricted`), highlight
+  candidates (render a Reel and text the approvers), inbox (inquiries + what the
+  comment bot *would* reply in shadow mode), audit log, setup status. Approvals are
+  intentionally **not** possible from the dashboard; they stay on SMS.
+- `hh/dm.py` - optional, **off by default** (`dm: {enabled: true}` in
+  `config/settings.yaml`, needs `instagram_business_manage_messages` and the
+  `messages` webhook field). User-initiated only; same classifier, shadow mode and
+  sensitive-topic rules as comments; staff `REPLY <id>` is checked against the
+  24 h response window at send time; SMS shows `user...1234`, not names; message
+  text is erased after 30 days.
