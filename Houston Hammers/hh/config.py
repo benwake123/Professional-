@@ -236,9 +236,30 @@ class HighlightTuning(BaseModel):
     shortlist_threshold: float = 65.0
     min_confidence: float = 0.5
     auto_draft: bool = False        # enqueue Reel renders for top-ranked clips automatically
+    # --- Week 8: AI evaluation (needs AI_PROVIDER + a vision-capable model)
+    ai_eval: bool = True            # run automatically after analysis when AI is configured
+    ai_top_n: int = 10              # only the best N rule-ranked clips are sent to the model
+    ai_frames: int = 8
+    ai_frame_width: int = 512
+    ai_min_confidence: float = 0.6  # below this the clip goes to human review regardless of score
+    hybrid_rules_weight: float = 0.40
+    hybrid_ai_weight: float = 0.60
+    sponsor_categories: list[str] = ["Sponsorships"]
+
+
+class LearningTuning(BaseModel):
+    min_labeled: int = 30
+    min_per_class: int = 5
+    test_fraction: float = 0.3
+    l2: float = 1.0
+    use_model: bool = False         # re-order candidates by predicted approval once a validated model is active
+    rank_boost: float = 10.0        # max rank adjustment (points)
+    min_auc: float = 0.60
+    precision_k: int = 5
 
 
 class Tuning(BaseModel):
+    learning: LearningTuning = LearningTuning()
     highlights: HighlightTuning = HighlightTuning()
     comments: CommentTuning = CommentTuning()
     render: RenderTuning = RenderTuning()

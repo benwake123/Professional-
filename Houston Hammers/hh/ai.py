@@ -5,6 +5,7 @@ input; its output is validated by deterministic code before use. It has no
 tools and no publishing credentials."""
 from __future__ import annotations
 
+import base64
 import logging
 import re
 from datetime import datetime
@@ -116,3 +117,48 @@ def polish_caption(s: Session, client: AiClient | None, base: str, must_include:
         log.warning("AI caption polish skipped: %s", e)
         return base
     return validate_caption(out, base, must_include, limit) or base
+
+
+def _vision_model(st: Settings) -> str:
+    return (st.openai_vision_model or st.openai_text_model) if st.ai_provider.lower() == "openai" else (st.gemini_model or "")
+
+
+def complete_vision(self: AiClient, s: Session, system: str, user_text: str, images: list[bytes], purpose: str,
+                    max_tokens: int = 500) -> str:
+    """Multimodal call: text plus JPEG frames; JSON reply expected. Spend is logged and capped."""
+    tun = get_tuning().ai
+    if month_spend(s) >= self.st.ai_monthly_budget_usd:
+        raise BudgetExceeded(f"monthly AI budget ${self.st.ai_monthly_budget_usd:.2f} reached")
+    model = _vision_model(self.st)
+    b64 = [base64.b64encode(i).decode() for i in images]
+    if self.provider == "openai":
+        content = [{"type": "text", "text": user_text}] + [
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{x}", "detail": "low"}} for x in b64]
+        r = self.http.post("https://api.openai.com/v1/chat/completions",
+                           headers={"Authorization": f"Bearer {self.st.openai_api_key}"},
+                           json={"model": model, "max_completion_tokens": max_tokens, "response_format": {"type": "json_object"},
+                                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]})
+        r.raise_for_status()
+        d = r.json()
+        text = d["choices"][0]["message"]["content"] or ""
+        tin, tout = d.get("usage", {}).get("prompt_tokens", 0), d.get("usage", {}).get("completion_tokens", 0)
+    elif self.provider == "gemini":
+        parts = [{"text": user_text}] + [{"inline_data": {"mime_type": "image/jpeg", "data": x}} for x in b64]
+        r = self.http.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                           headers={"x-goog-api-key": self.st.gemini_api_key or ""},
+                           json={"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": parts}],
+                                 "generationConfig": {"maxOutputTokens": max_tokens, "responseMimeType": "application/json"}})
+        r.raise_for_status()
+        d = r.json()
+        text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
+        u = d.get("usageMetadata", {})
+        tin, tout = u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0)
+    else:
+        raise RuntimeError("AI_PROVIDER is not configured")
+    cost = tin / 1e6 * tun.price_in_per_million + tout / 1e6 * tun.price_out_per_million
+    s.add(AiUsage(provider=self.provider, model=model, purpose=purpose, tokens_in=tin, tokens_out=tout, cost_usd=cost))
+    s.flush()
+    return text.strip()
+
+
+AiClient.complete_vision = complete_vision  # type: ignore[attr-defined]

@@ -296,3 +296,35 @@ class Candidate(Base):
     ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ============================================================ Week 8 tables
+class ModelArtifact(Base):
+    """A trained approval-prediction model (logistic regression weights + validation metrics)."""
+    __tablename__ = "model_artifacts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), default="approval_lr")
+    trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    payload: Mapped[dict] = mapped_column(JSON)       # weights, means, stds, feature names
+    metrics: Mapped[dict] = mapped_column(JSON)
+    n_train: Mapped[int] = mapped_column(Integer, default=0)
+    n_test: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PostMetrics(Base):
+    """Instagram insights for a published post at fixed ages (24h, 72h)."""
+    __tablename__ = "post_metrics"
+    __table_args__ = (UniqueConstraint("draft_id", "checkpoint_hours", name="uq_metrics_checkpoint"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    draft_id: Mapped[int] = mapped_column(Integer, index=True)
+    checkpoint_hours: Mapped[int] = mapped_column(Integer)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reach: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    likes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shares: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    saves: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    engagement_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)

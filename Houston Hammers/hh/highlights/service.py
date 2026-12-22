@@ -18,8 +18,10 @@ from hh.highlights.scoring import Calibration, Scored, score_window
 from hh.models import Candidate, SourceAsset
 from hh.render.video import ffmpeg_exe
 from hh.storage import Storage, get_storage
+from hh.util import utcnow
 
 log = logging.getLogger(__name__)
+HARD_REASONS = ("footage rights", "low confidence", "low AI confidence", "unusable", "no audio")
 
 
 def candidates_from_signals(v: VideoSignals, a: AudioSignals, cal: Calibration | None = None) -> list[Scored]:
@@ -49,7 +51,7 @@ def classify_candidate(c: Scored, rights_ok: bool) -> tuple[str, list[str]]:
         reasons.append("footage rights not cleared")
     if c.confidence < cfg.min_confidence:
         reasons.append(f"low confidence ({c.confidence})")
-    if reasons and any(r.startswith(("footage rights", "low confidence", "unusable", "no audio")) or r == "clip too short to analyse" for r in reasons):
+    if reasons and any(r.startswith(HARD_REASONS) or r == "clip too short to analyse" for r in reasons):
         return "needs_review", reasons
     if c.s_rules >= cfg.auto_threshold:
         return "auto_draft", reasons
@@ -91,8 +93,13 @@ def analyze_asset(s: Session, st: Settings, storage: Storage, asset_id: int) -> 
     for r in rows:
         if r.status == "auto_draft" and id(r) not in chosen:
             r.status = "shortlist"
+    from hh.learning import apply_active_model
+
+    apply_active_model(s, rows)
     audit(s, "system", "asset_analyzed", subject=str(asset_id), detail={"candidates": len(rows)})
-    if cfg.auto_draft and rights_ok:
+    if cfg.ai_eval and rights_ok and st is not None and st.ai_provider.lower() != "none" and not st.missing("ai"):
+        jobs.enqueue(s, "ai_evaluate_asset", {"asset_id": asset_id}, dedupe_key=f"ai_eval:{asset_id}:{int(utcnow().timestamp())}")
+    if cfg.auto_draft and rights_ok and not (cfg.ai_eval and st is not None and st.ai_provider.lower() != "none" and not st.missing("ai")):
         for r in rows:
             if r.status == "auto_draft":
                 jobs.enqueue(s, "make_reel", {"asset_id": asset_id, "start": r.start, "end": r.end, "template": "match_highlight",
@@ -107,3 +114,30 @@ def _job(payload: dict) -> None:
     st = get_settings()
     with db.session_scope() as s:
         analyze_asset(s, st, get_storage(st), payload["asset_id"])
+
+
+@jobs.register("ai_evaluate_asset")
+def _ai_job(payload: dict) -> None:
+    from hh import db
+    from hh.highlights.ai_eval import evaluate_asset
+
+    st = get_settings()
+    with db.session_scope() as s:
+        evaluate_asset(s, st, get_storage(st), payload["asset_id"])
+        enqueue_auto_drafts(s, payload["asset_id"])
+
+
+def enqueue_auto_drafts(s: Session, asset_id: int) -> int:
+    """Opt-in: render Reels for the final auto_draft candidates (after any AI re-scoring)."""
+    from sqlalchemy import select
+
+    cfg = get_tuning().highlights
+    a = s.get(SourceAsset, asset_id)
+    if not (cfg.auto_draft and a and a.rights_status == "cleared"):
+        return 0
+    n = 0
+    for r in s.scalars(select(Candidate).where(Candidate.asset_id == asset_id, Candidate.status == "auto_draft")):
+        if jobs.enqueue(s, "make_reel", {"asset_id": asset_id, "start": r.start, "end": r.end, "template": "match_highlight",
+                                         "candidate_id": r.id, "score": r.score}, dedupe_key=f"auto_reel:{r.id}"):
+            n += 1
+    return n

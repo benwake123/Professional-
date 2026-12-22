@@ -216,3 +216,30 @@ python -m hh evaluate labels.json -k 5      # precision@k / recall vs human high
 Build a labeled validation set from a few whole matches before trusting scores.
 Known limits: hit/rally length are proxies for quality, crowd noise can be
 unrelated to play, and the thresholds need tuning on real footage.
+
+## Week 8 contents (AI / hybrid scoring, learning from feedback)
+
+- `hh/highlights/ai_eval.py` - the best rule-ranked clips (default top 10, only for
+  footage with **cleared rights**) are sent to a multimodal model as 8 sampled
+  frames. Rubric: `S_AI = 0.30 significance + 0.25 appeal + 0.20 story + 0.15 brand
+  + 0.10 technical`; `Hybrid = 0.40 S_rules + 0.60 S_AI` (example 83.5 / 90 -> 87.4).
+  Sponsorship footage uses a separate rubric (compliance, brand, visibility,
+  usability). Output is schema-validated; invalid output keeps the rules score;
+  AI confidence < 0.6 forces human review; model text is never used in captions;
+  spend is logged and capped by `AI_MONTHLY_BUDGET_USD`.
+- `hh/learning.py` - labels only from human verdicts (approved/published = 1,
+  rejected = 0; expired/held/never-drafted are *not* labeled). NumPy logistic
+  regression, split by whole matches in time order, reports AUC, Brier, log-loss,
+  precision/recall@k, lift and a calibration table, and compares with random
+  forest / gradient boosting when scikit-learn is installed. A model is activated
+  only if it beats the baseline on held-out matches, and only re-orders candidates
+  when `learning: {use_model: true}`; thresholds and approvals are never bypassed.
+- `hh/metrics.py` - Instagram insights at 24h/72h, engagement per reach, grouped by
+  template/format with a small-sample warning (needs `instagram_business_manage_insights`).
+
+```bash
+python -m hh ai-eval 1       # score an asset's top clips with the model
+python -m hh train           # needs >= 30 reviewed clips from >= 2 matches
+python -m hh learn-report    # rejection reasons, approval rates, engagement
+python -m hh fetch-metrics
+```

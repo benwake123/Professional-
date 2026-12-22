@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.comments, hh.highlights.service, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
+    import hh.approvals, hh.comments, hh.highlights.service, hh.metrics, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -270,6 +270,52 @@ def cmd_evaluate(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ai_eval(a: argparse.Namespace) -> int:
+    from hh.highlights.ai_eval import evaluate_asset
+    from hh.models import Candidate
+    from hh.storage import get_storage
+    from sqlalchemy import select
+
+    s_ = get_settings()
+    db.init_db()
+    with db.session_scope() as sess:
+        n = evaluate_asset(sess, s_, get_storage(s_), a.asset_id)
+        print(f"scored {n} candidate(s) with the model (needs cleared rights + AI_PROVIDER configured)")
+        _print_candidates(sess.scalars(select(Candidate).where(Candidate.asset_id == a.asset_id).order_by(Candidate.rank)).all())
+    return 0
+
+
+def cmd_train(a: argparse.Namespace) -> int:
+    import json
+
+    from hh import learning
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print(json.dumps(learning.train(sess, activate=not a.no_activate), indent=2))
+    return 0
+
+
+def cmd_learn_report(_: argparse.Namespace) -> int:
+    import json
+
+    from hh import learning, metrics
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print(json.dumps({"feedback": learning.feedback_report(sess), "engagement": metrics.engagement_report(sess)}, indent=2))
+    return 0
+
+
+def cmd_fetch_metrics(_: argparse.Namespace) -> int:
+    from hh import metrics
+
+    db.init_db()
+    with db.session_scope() as sess:
+        print(f"stored {metrics.fetch_due(sess, get_settings())} metric snapshot(s)")
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
     from hh import comments, pipeline, publisher, scheduler  # noqa: F401
 
@@ -361,6 +407,14 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("-k", type=int, default=5)
     ev.add_argument("--iou", type=float, default=0.3)
     ev.set_defaults(fn=cmd_evaluate)
+    ae = sub.add_parser("ai-eval", help="score the best candidates of an asset with the multimodal model")
+    ae.add_argument("asset_id", type=int)
+    ae.set_defaults(fn=cmd_ai_eval)
+    tr = sub.add_parser("train", help="fit/validate the approval model from human feedback")
+    tr.add_argument("--no-activate", action="store_true")
+    tr.set_defaults(fn=cmd_train)
+    sub.add_parser("learn-report", help="rejection reasons, approval rates, engagement").set_defaults(fn=cmd_learn_report)
+    sub.add_parser("fetch-metrics", help="pull Instagram insights for published posts").set_defaults(fn=cmd_fetch_metrics)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p
