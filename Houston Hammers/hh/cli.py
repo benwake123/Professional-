@@ -69,15 +69,19 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.ingest  # noqa: F401  registers handlers
+    import hh.approvals, hh.ingest  # noqa: F401,E401  register job handlers
 
     db.init_db()
     if a.once:
         print(f"ran {jobs.run_until_empty()} job(s)")
         return 0
+    from hh import scheduler
+
     while True:
-        if not jobs.run_one():
-            time.sleep(a.interval)
+        scheduler.tick()
+        while jobs.run_one():
+            pass
+        time.sleep(a.interval)
 
 
 def cmd_asset_rights(a: argparse.Namespace) -> int:
@@ -90,6 +94,40 @@ def cmd_asset_rights(a: argparse.Namespace) -> int:
             return 1
         asset.rights_status = a.status
         print(f"asset {asset.id} ({asset.name}) rights -> {a.status}")
+    return 0
+
+
+def cmd_draft_from_asset(a: argparse.Namespace) -> int:
+    """Create a draft from an ingested asset and text it to the approvers
+    (the Week 3 demonstration: manually chosen clip -> SMS approvals)."""
+    from hh import approvals
+    from hh.models import SourceAsset
+    from hh.sms import deliver, get_sender
+
+    s_ = get_settings()
+    with db.session_scope() as sess:
+        asset = sess.get(SourceAsset, a.asset_id)
+        if not asset or not asset.storage_key:
+            print("asset not found or not stored")
+            return 1
+        if asset.rights_status != "cleared":
+            print(f"asset rights are '{asset.rights_status}': run `python -m hh asset-rights {asset.id} cleared` first")
+            return 1
+        d = approvals.create_draft(sess, caption=a.caption, media_key=asset.storage_key,
+                                   media_type="reel" if asset.kind == "video" else "image", asset_id=asset.id)
+        res = approvals.submit_for_approval(sess, d, s_)
+        sender = get_sender(s_)
+        for o in res.outbound:
+            deliver(sess, sender, o.to, o.body, o.related)
+        print(f"Draft #{d.code} created; {len(res.outbound)} approver(s) texted.")
+    return 0
+
+
+def cmd_tick(_: argparse.Namespace) -> int:
+    from hh import scheduler
+
+    db.init_db()
+    scheduler.tick()
     return 0
 
 
@@ -127,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     ar.add_argument("asset_id", type=int)
     ar.add_argument("status", choices=["unknown", "cleared", "restricted"])
     ar.set_defaults(fn=cmd_asset_rights)
+    da = sub.add_parser("draft-from-asset", help="create a draft from an asset and text the approvers")
+    da.add_argument("asset_id", type=int)
+    da.add_argument("--caption", required=True)
+    da.set_defaults(fn=cmd_draft_from_asset)
+    sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p
 

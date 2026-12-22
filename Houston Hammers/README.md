@@ -76,3 +76,29 @@ python -m hh ingest && python -m hh sync-sheets && python -m hh worker --once
 
 Credentials needed: the `Google` section of `credentials.env`. Share the Shared
 Drive and the Sheet with the service account's email address.
+
+## Week 3 contents (approval state machine, SMS)
+
+- `hh/approvals.py` - both approvers must approve; any REJECT is final; no reply
+  by expiry means never published; HOLD pauses; EDIT makes a new revision and
+  voids earlier approvals. State changes are atomic conditional updates (no
+  double-wins on simultaneous replies). Rejected drafts have generated media and
+  caption purged (originals and decision metadata kept).
+- `hh/sms.py`, `hh/sms_router.py`, `hh/api/sms_webhook.py` - Twilio over plain
+  HTTPS, signature-validated webhook (`POST /webhooks/twilio/sms`), duplicate
+  delivery protection, sender allow-list (unknown numbers get no reply).
+- Secure expiring preview links: `/preview/<id>/<token>`.
+- `hh/scheduler.py` - periodic tasks (draft expiry), run by `python -m hh worker`.
+
+Twilio setup: set the number's incoming-message webhook to
+`<HH_PUBLIC_BASE_URL>/webhooks/twilio/sms` (HTTP POST). Register the sender
+(A2P 10DLC or toll-free verification) before production use.
+
+First demonstration (manual clip -> two approvals):
+
+```bash
+python -m hh ingest && python -m hh worker --once
+python -m hh asset-rights 1 cleared
+python -m hh draft-from-asset 1 --caption "Rally of the night!"
+python -m hh worker          # keep running to expire stale drafts
+```

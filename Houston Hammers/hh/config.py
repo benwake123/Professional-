@@ -161,6 +161,8 @@ FEATURE_GROUPS: dict[str, FeatureGroup] = {
 class ApprovalTuning(BaseModel):
     required_approvals: int = 2
     expiry_hours: int = 24
+    max_caption_chars: int = 2200
+    purge_rejected_media: bool = True   # delete generated derivatives after rejection
 
 
 class IngestTuning(BaseModel):

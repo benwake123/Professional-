@@ -69,6 +69,9 @@ def create_app() -> FastAPI:
             set_kill_switch(s, on, "admin")
         return {"on": on}
 
+    from hh.api.sms_webhook import router as sms_router
+
+    app.include_router(sms_router)
     return app
 
 

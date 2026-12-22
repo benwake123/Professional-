@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from hh.util import utcnow
@@ -140,3 +140,68 @@ class Faq(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     max_age_days: Mapped[int] = mapped_column(Integer, default=30)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+# ============================================================ Week 3 tables
+class Draft(Base):
+    """A proposed post awaiting (or finished with) two-person approval."""
+    __tablename__ = "drafts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    template: Mapped[str] = mapped_column(String(60), default="manual")
+    media_type: Mapped[str] = mapped_column(String(20), default="reel")  # reel | image | carousel
+    caption: Mapped[str] = mapped_column(Text, default="")
+    media_key: Mapped[str | None] = mapped_column(String(400), nullable=True)  # rendered preview/media
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    # pending | held | approved | rejected | expired  (Week 4 adds publishing states)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    preview_token: Mapped[str] = mapped_column(String(80))
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    features: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    instagram_media_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    @property
+    def code(self) -> int:
+        """Short ID used in text messages (APPROVE 1042)."""
+        return 1000 + self.id
+
+
+class DraftRevision(Base):
+    __tablename__ = "draft_revisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    draft_id: Mapped[int] = mapped_column(Integer, index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    caption: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(80))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Approval(Base):
+    """One approver's decision on one revision. Edits create a new revision, so
+    old approvals stop counting automatically."""
+    __tablename__ = "approvals"
+    __table_args__ = (UniqueConstraint("draft_id", "revision", "approver_phone", name="uq_approval"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    draft_id: Mapped[int] = mapped_column(Integer, index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    approver_phone: Mapped[str] = mapped_column(String(20))
+    approver_name: Mapped[str] = mapped_column(String(80))
+    decision: Mapped[str] = mapped_column(String(10))  # approve | reject
+    raw_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SmsMessage(Base):
+    __tablename__ = "sms_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    direction: Mapped[str] = mapped_column(String(3))  # in | out
+    phone: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    twilio_sid: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
+    related: Mapped[str | None] = mapped_column(String(60), nullable=True)  # e.g. "draft:1042"
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
