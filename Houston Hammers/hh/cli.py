@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.ingest  # noqa: F401,E401  register job handlers
+    import hh.approvals, hh.ingest, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -124,7 +124,7 @@ def cmd_draft_from_asset(a: argparse.Namespace) -> int:
 
 
 def cmd_tick(_: argparse.Namespace) -> int:
-    from hh import scheduler
+    from hh import publisher, scheduler  # noqa: F401
 
     db.init_db()
     scheduler.tick()

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from hh import config, db
+from hh import publisher  # noqa: F401  registers the RETRY command
 from hh.models import Draft, SmsMessage
 from hh.sms import deliver, get_sender, valid_twilio_signature
 from hh.sms_router import handle_inbound
@@ -79,3 +80,19 @@ def preview_media(code: int, token: str):
     if not url:
         raise HTTPException(404, "media unavailable")
     return RedirectResponse(url)
+
+
+@router.get("/media/{key:path}")
+def signed_media(key: str, exp: int, sig: str):
+    """Serves media to Instagram via short-lived signed links only."""
+    import time
+
+    from hh.storage import sign_media
+
+    secret = config.get_settings().hh_secret_key
+    storage = get_storage()
+    if not secret or exp < time.time() or not hmac.compare_digest(sign_media(secret, key, exp), sig):
+        raise HTTPException(403, "invalid or expired link")
+    if not isinstance(storage, LocalStorage) or not storage.exists(key):
+        raise HTTPException(404, "not found")
+    return FileResponse(storage.local_path(key))

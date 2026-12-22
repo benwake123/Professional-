@@ -6,6 +6,11 @@ import shutil
 from pathlib import Path
 from typing import Protocol
 
+import hashlib
+import hmac
+import time
+from urllib.parse import quote
+
 from hh.config import PROJECT_ROOT, Settings, get_settings
 
 
@@ -15,12 +20,18 @@ class Storage(Protocol):
     def exists(self, key: str) -> bool: ...
     def delete(self, key: str) -> None: ...
     def public_url(self, key: str) -> str | None: ...
+    def publish_url(self, key: str, ttl_seconds: int = 7200) -> str | None: ...
+
+
+def sign_media(secret: str, key: str, exp: int) -> str:
+    return hmac.new(secret.encode(), f"{key}|{exp}".encode(), hashlib.sha256).hexdigest()
 
 
 class LocalStorage:
-    def __init__(self, root: Path, public_base_url: str | None = None):
+    def __init__(self, root: Path, public_base_url: str | None = None, secret: str | None = None):
         self.root = root
         self.public_base_url = public_base_url
+        self.secret = secret
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _p(self, key: str) -> Path:
@@ -50,8 +61,16 @@ class LocalStorage:
         self._p(key).unlink(missing_ok=True)
 
     def public_url(self, key: str) -> str | None:
-        # Served by the backend at /media/<key> once a public base URL exists (Week 4).
-        return f"{self.public_base_url.rstrip('/')}/media/{key}" if self.public_base_url else None
+        return None  # local files are never public; use publish_url() (signed, expiring)
+
+
+    def publish_url(self, key: str, ttl_seconds: int = 7200) -> str | None:
+        """Expiring signed URL served by this backend at /media/<key>."""
+        if not (self.public_base_url and self.secret):
+            return None
+        exp = int(time.time()) + ttl_seconds
+        sig = sign_media(self.secret, key, exp)
+        return f"{self.public_base_url.rstrip('/')}/media/{quote(key)}?exp={exp}&sig={sig}"
 
 
 class S3Storage:
@@ -88,6 +107,9 @@ class S3Storage:
     def public_url(self, key: str) -> str | None:
         return f"{self.base}/{key}" if self.base else None
 
+    def publish_url(self, key: str, ttl_seconds: int = 7200) -> str | None:
+        return self.client.generate_presigned_url("get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=ttl_seconds)
+
 
 def get_storage(s: Settings | None = None) -> Storage:
     s = s or get_settings()
@@ -95,4 +117,4 @@ def get_storage(s: Settings | None = None) -> Storage:
         return S3Storage(s)
     data = Path(s.data_dir)
     root = data if data.is_absolute() else PROJECT_ROOT / data
-    return LocalStorage(root / "storage", s.hh_public_base_url)
+    return LocalStorage(root / "storage", s.hh_public_base_url, s.hh_secret_key)

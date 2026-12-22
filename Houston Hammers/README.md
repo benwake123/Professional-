@@ -102,3 +102,26 @@ python -m hh asset-rights 1 cleared
 python -m hh draft-from-asset 1 --caption "Rally of the night!"
 python -m hh worker          # keep running to expire stale drafts
 ```
+
+## Week 4 contents (Instagram publishing)
+
+- `hh/instagram.py` - official Instagram Graph API client (Instagram Login or
+  Facebook Login): images, Reels, carousels, container status, token refresh.
+- `hh/publisher.py` - the **only** path to Instagram. A deterministic gate
+  re-verifies two valid approvals, footage rights, caption/media rules, sponsor
+  disclosure, daily cap, account config and the kill switch before every
+  publish. Idempotent steps: container id is saved before anything else, and
+  uncertain outcomes are reconciled against Instagram (never blindly retried), so
+  duplicates cannot occur. Transient errors back off and retry; permanent ones
+  text the approvers + staff, who can reply `RETRY <id>`.
+- Media reaches Instagram through short-lived signed URLs (`/media/...` for local
+  storage, pre-signed URLs for S3), so your storage never has to be public.
+- Weekly token refresh (stored encrypted in the DB; needs `HH_SECRET_KEY`).
+- `db.init_db()` now also adds new columns, so deploying a later weekly commit
+  over an existing database is safe (additive only).
+- Scheduling: set `scheduled_for` on a draft; the worker publishes when due.
+
+Meta setup you will need before `preflight --live` passes: a Business/Creator
+Instagram account, a team-owned Meta developer app with
+`instagram_business_basic` + `instagram_business_content_publish`, and a
+long-lived token placed in `credentials.env`.

@@ -164,6 +164,16 @@ class Draft(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decision_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     instagram_media_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # --- Week 4: publishing
+    media_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # carousel items
+    container_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    publish_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    publish_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    publish_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    permalink: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    publish_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     @property
     def code(self) -> int:

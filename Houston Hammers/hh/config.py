@@ -152,7 +152,7 @@ FEATURE_GROUPS: dict[str, FeatureGroup] = {
     "storage": FeatureGroup(
         label="Public media storage", week=4, fields=[],
         mode_field="storage_backend",
-        conditional={"s3": ["s3_bucket", "s3_access_key_id", "s3_secret_access_key", "s3_public_base_url"]},
+        conditional={"s3": ["s3_bucket", "s3_access_key_id", "s3_secret_access_key"]},
     ),
 }
 
@@ -171,7 +171,16 @@ class IngestTuning(BaseModel):
     max_file_mb: int = 4096
 
 
+class PublishTuning(BaseModel):
+    max_per_day: int = 10
+    container_timeout_minutes: int = 20
+    max_attempts: int = 5
+    media_url_ttl_minutes: int = 120
+    sponsor_disclosure_terms: list[str] = ["#ad", "#sponsored", "paid partnership", "#partner"]
+
+
 class Tuning(BaseModel):
+    publish: PublishTuning = PublishTuning()
     approval: ApprovalTuning = ApprovalTuning()
     ingest: IngestTuning = IngestTuning()
     kill_switch_default: bool = False
