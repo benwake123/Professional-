@@ -125,3 +125,34 @@ Meta setup you will need before `preflight --live` passes: a Business/Creator
 Instagram account, a team-owned Meta developer app with
 `instagram_business_basic` + `instagram_business_content_publish`, and a
 long-lived token placed in `credentials.env`.
+
+## Week 5 contents (templates, rendering, captions)
+
+- `config/brand.yaml` - brand rules (colours, logo/font filenames from Drive
+  `Brand Assets`, hashtags, tone, optional caption overrides). **Replace the
+  placeholder colours** once the team supplies them.
+- `hh/templates.py` - match highlight, game day, match result, player spotlight,
+  sponsor spotlight, training day, behind the scenes, ticket promo. Captions are
+  built from verified Sheet data; sponsor posts always include the disclosure.
+- `hh/render/graphics.py` - Pillow cards (1080x1350 JPEG) and Reel overlays.
+- `hh/render/video.py` - FFmpeg Reels (1080x1920, H.264/AAC, loudness
+  normalised, fades, pre/post roll, 15-30 s target, 60 s hard cap). `--fit crop`
+  with a `--focus` position, or `--fit letterbox` (blurred background) when
+  cropping would lose the action. Uses system FFmpeg or the bundled one.
+- `hh/ai.py` - optional OpenAI/Gemini caption polish. The model only rewrites
+  trusted structured text; output is rejected unless every required fact is kept
+  and no new links/@mentions appear. Every call is logged with cost and capped by
+  `AI_MONTHLY_BUDGET_USD`. Pricing numbers in `config/settings.yaml` are
+  placeholders to update.
+- `hh/pipeline.py` - facts -> caption -> render -> draft -> SMS to approvers.
+  Opt-in automatic game-day / result graphics (`auto_drafts` in settings.yaml).
+
+```bash
+python -m hh make-graphic game_day --game next
+python -m hh make-graphic player_spotlight --player "Sam Lee"
+python -m hh make-graphic sponsor_spotlight --sponsor Acme --title "Season opener"
+python -m hh make-reel 1 --start 12.5 --end 35 --players "Sam Lee" --fit crop --focus 0.4
+python -m hh status
+```
+
+Not included yet: automatic subtitles from speech-to-text and intro/outro bumpers.

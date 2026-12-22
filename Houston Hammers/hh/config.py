@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CREDENTIALS_FILE = Path(os.environ.get("HH_CREDENTIALS_FILE", PROJECT_ROOT / "credentials.env"))
+BRAND_FILE = Path(os.environ.get("HH_BRAND_FILE", PROJECT_ROOT / "config" / "brand.yaml"))
 TUNING_FILE = Path(os.environ.get("HH_SETTINGS_FILE", PROJECT_ROOT / "config" / "settings.yaml"))
 
 
@@ -179,7 +180,36 @@ class PublishTuning(BaseModel):
     sponsor_disclosure_terms: list[str] = ["#ad", "#sponsored", "paid partnership", "#partner"]
 
 
+class RenderTuning(BaseModel):
+    ffmpeg_path: str = ""            # blank = system ffmpeg, else the bundled imageio-ffmpeg
+    reel_width: int = 1080
+    reel_height: int = 1920
+    fps: int = 30
+    target_min_seconds: float = 15
+    target_max_seconds: float = 30
+    hard_max_seconds: float = 60
+    pre_roll: float = 1.0
+    post_roll: float = 1.0
+    crf: int = 20
+
+
+class AiTuning(BaseModel):
+    # USD per million tokens. Defaults are PLACEHOLDERS: update from your provider's price page.
+    price_in_per_million: float = 2.0
+    price_out_per_million: float = 10.0
+    max_output_tokens: int = 400
+
+
+class AutoDraftTuning(BaseModel):
+    game_day: bool = False
+    game_day_hours_before: int = 24
+    match_result: bool = False
+
+
 class Tuning(BaseModel):
+    render: RenderTuning = RenderTuning()
+    ai: AiTuning = AiTuning()
+    auto_drafts: AutoDraftTuning = AutoDraftTuning()
     publish: PublishTuning = PublishTuning()
     approval: ApprovalTuning = ApprovalTuning()
     ingest: IngestTuning = IngestTuning()

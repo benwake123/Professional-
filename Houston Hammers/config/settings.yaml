@@ -4,3 +4,13 @@ approval:
   required_approvals: 2          # both approvers must approve
   expiry_hours: 24               # no response by then -> do not publish
 kill_switch_default: false
+
+# render:                  # Reel output (defaults shown in hh/config.py)
+#   target_min_seconds: 15
+#   target_max_seconds: 30
+# ai:                      # PLACEHOLDER prices, USD per million tokens - update from your provider
+#   price_in_per_million: 2.0
+#   price_out_per_million: 10.0
+# auto_drafts:             # opt-in automatic drafts from the schedule Sheet
+#   game_day: false
+#   match_result: false

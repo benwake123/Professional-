@@ -33,6 +33,15 @@ def _config_checks(s: Settings) -> list[CheckResult]:
     return out
 
 
+def _tool_checks() -> list[CheckResult]:
+    from hh.render.video import RenderError, ffmpeg_exe
+
+    try:
+        return [CheckResult("Video tools (FFmpeg)", OK, ffmpeg_exe(), 5)]
+    except RenderError as e:
+        return [CheckResult("Video tools (FFmpeg)", MISSING, str(e), 5)]
+
+
 def _twilio_live(s: Settings, client: httpx.Client) -> CheckResult:
     name = "Twilio SMS (live)"
     r = client.get(
@@ -75,7 +84,7 @@ LIVE_CHECKS = {"google": _google_live, "twilio": _twilio_live, "instagram": _ins
 
 
 def run_preflight(s: Settings, live: bool = False, client: httpx.Client | None = None) -> list[CheckResult]:
-    results = _config_checks(s)
+    results = _config_checks(s) + _tool_checks()
     if not live:
         return results
     own = client is None

@@ -215,3 +215,17 @@ class SmsMessage(Base):
     twilio_sid: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
     related: Mapped[str | None] = mapped_column(String(60), nullable=True)  # e.g. "draft:1042"
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ============================================================ Week 5 tables
+class AiUsage(Base):
+    """Every model call is logged so spend can be capped and audited."""
+    __tablename__ = "ai_usage"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(80))
+    purpose: Mapped[str] = mapped_column(String(60))
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)

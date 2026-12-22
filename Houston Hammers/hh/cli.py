@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.ingest, hh.publisher  # noqa: F401,E401  register job handlers and tasks
+    import hh.approvals, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -123,8 +123,50 @@ def cmd_draft_from_asset(a: argparse.Namespace) -> int:
     return 0
 
 
+def _run_inline(job_type: str, payload: dict) -> int:
+    from hh import jobs, pipeline  # noqa: F401
+
+    db.init_db()
+    with db.session_scope() as sess:
+        jobs.enqueue(sess, job_type, payload, max_attempts=1)
+    jobs.run_until_empty()
+    with db.session_scope() as sess:
+        from sqlalchemy import select
+
+        from hh.models import Job
+        job = sess.scalars(select(Job).where(Job.type == job_type).order_by(Job.id.desc())).first()
+        if job.status != "done":
+            print("FAILED:", job.last_error)
+            return 1
+    print("Draft created and approvers texted (see `python -m hh status`).")
+    return 0
+
+
+def cmd_make_graphic(a: argparse.Namespace) -> int:
+    return _run_inline("make_graphic", dict(template=a.template, game=a.game, player=a.player, sponsor=a.sponsor,
+                                            title=a.title or "", subtitle=a.subtitle or "", asset_id=a.asset))
+
+
+def cmd_make_reel(a: argparse.Namespace) -> int:
+    return _run_inline("make_reel", dict(asset_id=a.asset_id, start=a.start, end=a.end, template=a.template, title=a.title or "",
+                                         game=a.game, players=a.players.split(",") if a.players else None, fit=a.fit,
+                                         focus_x=a.focus, sponsor=a.sponsor))
+
+
+def cmd_status(_: argparse.Namespace) -> int:
+    from sqlalchemy import select
+
+    from hh.models import Draft
+
+    db.init_db()
+    with db.session_scope() as sess:
+        for d in sess.scalars(select(Draft).order_by(Draft.id.desc()).limit(20)):
+            print(f"#{d.code} v{d.revision} {d.status:<15} {d.media_type:<8} {d.template:<18} {d.caption[:50]!r}")
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
-    from hh import publisher, scheduler  # noqa: F401
+    from hh import pipeline, publisher, scheduler  # noqa: F401
 
     db.init_db()
     scheduler.tick()
@@ -169,6 +211,28 @@ def build_parser() -> argparse.ArgumentParser:
     da.add_argument("asset_id", type=int)
     da.add_argument("--caption", required=True)
     da.set_defaults(fn=cmd_draft_from_asset)
+    mg = sub.add_parser("make-graphic", help="render a branded graphic draft and text the approvers")
+    mg.add_argument("template")
+    mg.add_argument("--game", help="game id, or 'next'")
+    mg.add_argument("--player")
+    mg.add_argument("--sponsor")
+    mg.add_argument("--title")
+    mg.add_argument("--subtitle")
+    mg.add_argument("--asset", type=int, help="photo asset id to use as the background")
+    mg.set_defaults(fn=cmd_make_graphic)
+    mr = sub.add_parser("make-reel", help="render a branded Reel from a video asset")
+    mr.add_argument("asset_id", type=int)
+    mr.add_argument("--start", type=float, required=True)
+    mr.add_argument("--end", type=float, required=True)
+    mr.add_argument("--template", default="match_highlight")
+    mr.add_argument("--title")
+    mr.add_argument("--game")
+    mr.add_argument("--players", help="comma separated")
+    mr.add_argument("--fit", choices=["crop", "letterbox"], default="crop")
+    mr.add_argument("--focus", type=float, default=0.5, help="0=left .. 1=right crop position")
+    mr.add_argument("--sponsor")
+    mr.set_defaults(fn=cmd_make_reel)
+    sub.add_parser("status", help="list recent drafts").set_defaults(fn=cmd_status)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

@@ -1,0 +1,27 @@
+# Brand rules for generated posts. NON-SECRET. The team should replace the
+# placeholder colours/hashtags and name the logo/font files that are in the
+# Shared Drive under "Brand Assets/Logos" and "Brand Assets/Fonts".
+team_name: Houston Hammers
+handle: ""                 # e.g. "@houstonhammers" (used in captions)
+sport: ""                  # e.g. "pickleball"; blank = generic wording
+tone: "energetic, proud, fan-friendly"
+colors:                    # PLACEHOLDERS - replace with brand colours
+  primary: "#0B1F3A"
+  secondary: "#F2B705"
+  text: "#FFFFFF"
+  muted: "#B8C2D0"
+logo_file: ""              # filename in Drive: Brand Assets/Logos (transparent PNG preferred)
+font_file: ""              # filename in Drive: Brand Assets/Fonts (.ttf/.otf); blank = built-in font
+default_hashtags: ["#HoustonHammers"]
+template_hashtags:         # extra hashtags per template
+  match_highlight: []
+  game_day: ["#GameDay"]
+  match_result: []
+  player_spotlight: []
+  sponsor_spotlight: []
+  training_day: []
+  behind_the_scenes: []
+  ticket_promo: []
+# Optional caption overrides, python format strings. Fields per template are
+# listed in hh/captions.py. Leave empty to use the built-in wording.
+caption_templates: {}
