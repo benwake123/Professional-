@@ -181,3 +181,38 @@ Not included yet: automatic subtitles from speech-to-text and intro/outro bumper
 
 FAQ placeholders and `Verified`/`Max Age Days` columns in the FAQs Sheet tab control
 whether an answer may be used automatically.
+
+## Week 7 contents (rule-based highlight detection)
+
+No AI and no agent: deterministic signal processing with **FFmpeg + NumPy**
+(instead of OpenCV/librosa/PySceneDetect, so nothing extra to install).
+
+- `hh/highlights/features.py` - streams video at 4 fps / 160x90 (scene cuts from
+  histogram change, local-vs-global motion so camera shake is not "action",
+  phase-correlation stability, sharpness, exposure, activity-centre framing) and
+  audio (loudness, paddle-hit transients 1.5-6 kHz, clipping).
+- `hh/highlights/detect.py` - rallies from hit clusters, windows with pre/post
+  roll that never cross a scene cut, length limits, overlap suppression
+  (IoU > 0.3), diversity selection.
+- `hh/highlights/scoring.py` - `S_rules = 0.20A + 0.20M + 0.20Q + 0.30R + 0.10C`,
+  `Q = 0.30 sharpness + 0.25 stability + 0.20 exposure + 0.15 framing + 0.10 audio`,
+  each normalised to 0-100 by `config/calibration.json`. Weights are proposed
+  starting values, not trained coefficients.
+- Status rules: >= 80 `auto_draft`, 65-79 `shortlist`, < 65 `skipped`. Missing
+  rights, low confidence, unusable framing or no audio go to `needs_review`
+  regardless of score. Nothing is ever published without the approval flow.
+- Uploads of Match Footage/Practice video are analysed automatically by the worker.
+  Set `highlights: {auto_draft: true}` to also render Reels for top diverse clips.
+
+```bash
+python -m hh analyze 1                      # detect + score + store candidates
+python -m hh candidates --asset 1
+python -m hh candidate-draft 3              # render candidate 3 and text the approvers
+python -m hh calibrate ref1.mp4 ref2.mp4    # fit normalisation to your own footage
+python -m hh evaluate labels.json -k 5      # precision@k / recall vs human highlights
+```
+
+`labels.json`: `{"1": [[start, end], ...]}` - intervals a human calls highlights.
+Build a labeled validation set from a few whole matches before trusting scores.
+Known limits: hit/rally length are proxies for quality, crowd noise can be
+unrelated to play, and the thresholds need tuning on real footage.

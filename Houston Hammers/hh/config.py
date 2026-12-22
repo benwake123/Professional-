@@ -219,7 +219,27 @@ class CommentTuning(BaseModel):
     extra_sensitive_keywords: dict[str, list[str]] = {}   # category -> extra keywords
 
 
+class HighlightTuning(BaseModel):
+    analyze_categories: list[str] = ["Match Footage", "Practice"]
+    analysis_fps: float = 4.0
+    pre_roll: float = 1.5
+    post_roll: float = 3.0
+    min_clip: float = 6.0
+    max_clip: float = 40.0
+    rally_max_gap: float = 2.0
+    rally_min_hits: int = 3
+    overlap_iou: float = 0.3
+    max_candidates: int = 20
+    top_k: int = 5
+    min_gap_seconds: float = 15.0
+    auto_threshold: float = 80.0
+    shortlist_threshold: float = 65.0
+    min_confidence: float = 0.5
+    auto_draft: bool = False        # enqueue Reel renders for top-ranked clips automatically
+
+
 class Tuning(BaseModel):
+    highlights: HighlightTuning = HighlightTuning()
     comments: CommentTuning = CommentTuning()
     render: RenderTuning = RenderTuning()
     ai: AiTuning = AiTuning()

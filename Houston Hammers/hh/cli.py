@@ -69,7 +69,7 @@ def cmd_worker(a: argparse.Namespace) -> int:
     import time
 
     from hh import jobs
-    import hh.approvals, hh.comments, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
+    import hh.approvals, hh.comments, hh.highlights.service, hh.ingest, hh.pipeline, hh.publisher  # noqa: F401,E401  register job handlers and tasks
 
     db.init_db()
     if a.once:
@@ -181,6 +181,95 @@ def cmd_classify(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_analyze(a: argparse.Namespace) -> int:
+    from hh.highlights.service import analyze_asset
+    from hh.storage import get_storage
+
+    s_ = get_settings()
+    db.init_db()
+    with db.session_scope() as sess:
+        rows = analyze_asset(sess, s_, get_storage(s_), a.asset_id)
+        _print_candidates(rows)
+    return 0
+
+
+def _print_candidates(rows) -> None:
+    print(f"{'id':>4} {'rank':>4} {'asset':>5} {'start':>7} {'end':>7} {'score':>6} {'conf':>5}  status       reasons")
+    for r in rows:
+        print(f"{r.id:>4} {r.rank or 0:>4} {r.asset_id:>5} {r.start:>7.1f} {r.end:>7.1f} {r.score:>6.1f} {r.confidence:>5.2f}  {r.status:<12} {'; '.join(r.reasons or [])}")
+
+
+def cmd_candidates(a: argparse.Namespace) -> int:
+    from sqlalchemy import select
+
+    from hh.models import Candidate
+
+    db.init_db()
+    with db.session_scope() as sess:
+        q = select(Candidate).order_by(Candidate.asset_id, Candidate.rank)
+        if a.asset:
+            q = q.where(Candidate.asset_id == a.asset)
+        _print_candidates(sess.scalars(q).all())
+    return 0
+
+
+def cmd_candidate_draft(a: argparse.Namespace) -> int:
+    from hh.models import Candidate
+
+    db.init_db()
+    with db.session_scope() as sess:
+        c = sess.get(Candidate, a.candidate_id)
+        if not c:
+            print("no such candidate")
+            return 1
+        payload = dict(asset_id=c.asset_id, start=c.start, end=c.end, template="match_highlight", title=a.title or "",
+                       candidate_id=c.id, score=c.score, fit=a.fit)
+    return _run_inline("make_reel", payload)
+
+
+def cmd_calibrate(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    import numpy as np
+
+    from hh.highlights.scoring import DEFAULT_PROFILE, Calibration
+    from hh.highlights.service import analyze_file
+
+    raw: dict[str, list[float]] = {k: [] for k in DEFAULT_PROFILE}
+    for f in a.files:
+        for c in analyze_file(Path(f)):
+            for k, v in c.raw.items():
+                if k in raw:
+                    raw[k].append(float(v))
+    cal = Calibration()
+    for k, vals in raw.items():
+        if len(vals) >= 5:
+            lo, hi = float(np.percentile(vals, 10)), float(np.percentile(vals, 90))
+            if hi > lo:
+                cal.profile[k] = (round(lo, 3), round(hi, 3))
+    cal.save()
+    print("Saved config/calibration.json:", cal.profile)
+    return 0
+
+
+def cmd_evaluate(a: argparse.Namespace) -> int:
+    import json
+
+    from sqlalchemy import select
+
+    from hh.highlights.evaluation import evaluate
+    from hh.models import Candidate
+
+    labels = json.load(open(a.labels))
+    db.init_db()
+    with db.session_scope() as sess:
+        by: dict[str, list] = {}
+        for c in sess.scalars(select(Candidate)):
+            by.setdefault(str(c.asset_id), []).append((c.start, c.end, c.score))
+    print(json.dumps(evaluate(by, labels, a.k, a.iou), indent=2))
+    return 0
+
+
 def cmd_tick(_: argparse.Namespace) -> int:
     from hh import comments, pipeline, publisher, scheduler  # noqa: F401
 
@@ -253,6 +342,25 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("text")
     cl.add_argument("--user", default="fan")
     cl.set_defaults(fn=cmd_classify)
+    an = sub.add_parser("analyze", help="detect and score highlight candidates in a video asset")
+    an.add_argument("asset_id", type=int)
+    an.set_defaults(fn=cmd_analyze)
+    cs = sub.add_parser("candidates", help="list highlight candidates")
+    cs.add_argument("--asset", type=int)
+    cs.set_defaults(fn=cmd_candidates)
+    cd = sub.add_parser("candidate-draft", help="render a candidate as a Reel draft and text the approvers")
+    cd.add_argument("candidate_id", type=int)
+    cd.add_argument("--title")
+    cd.add_argument("--fit", choices=["crop", "letterbox"], default="crop")
+    cd.set_defaults(fn=cmd_candidate_draft)
+    ca = sub.add_parser("calibrate", help="fit score normalisation to reference footage")
+    ca.add_argument("files", nargs="+")
+    ca.set_defaults(fn=cmd_calibrate)
+    ev = sub.add_parser("evaluate", help="precision/recall against human-labeled highlight intervals (JSON)")
+    ev.add_argument("labels")
+    ev.add_argument("-k", type=int, default=5)
+    ev.add_argument("--iou", type=float, default=0.3)
+    ev.set_defaults(fn=cmd_evaluate)
     sub.add_parser("tick", help="run periodic tasks once (draft expiry...)").set_defaults(fn=cmd_tick)
     sub.add_parser("gen-secret", help="print a random secret").set_defaults(fn=cmd_gen_secret)
     return p

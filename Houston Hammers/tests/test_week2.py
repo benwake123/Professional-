@@ -93,7 +93,7 @@ def test_changed_revision_is_new_asset(session, storage):
 def test_worker_marks_asset_ready(session, storage, engine):
     import hh.ingest  # noqa: F401
     run_ingest(session, FakeDrive([(df("1", "a.mp4", ("Incoming Content", "Practice")), MP4)]), storage)
-    assert jobs.run_until_empty() == 1
+    assert jobs.run_one()          # process_asset (it then queues video analysis)
     session.expire_all()
     assert session.scalar(select(SourceAsset)).status == "ready"
 

@@ -89,7 +89,8 @@ def make_graphic_draft(s: Session, st: Settings, storage: Storage, template: str
 def make_reel_draft(s: Session, st: Settings, storage: Storage, asset_id: int, start: float, end: float, *,
                     template: str = "match_highlight", title: str = "", game: str | int | None = None,
                     players: list[str] | None = None, fit: str = "crop", focus_x: float = 0.5,
-                    sponsor: str | int | None = None, kit: BrandKit | None = None) -> tuple[Draft, list[str]]:
+                    sponsor: str | int | None = None, kit: BrandKit | None = None, score: float | None = None,
+                    candidate_id: int | None = None) -> tuple[Draft, list[str]]:
     a = s.get(SourceAsset, asset_id)
     if not a or a.kind != "video" or not a.storage_key or a.status not in ("stored", "ready"):
         raise PipelineError("asset must be a stored video")
@@ -109,8 +110,14 @@ def make_reel_draft(s: Session, st: Settings, storage: Storage, asset_id: int, s
         out, warnings = render_reel(src, overlay, td / "reel.mp4", start, end, fit=fit, focus_x=focus_x)
         key = _store(storage, out, ".mp4", "video/mp4")
     d = approvals.create_draft(s, caption=_caption(s, st, post, kit.config), media_key=key, media_type="reel",
-                               template=template, asset_id=asset_id,
-                               features={"start": start, "end": end, "fit": fit, "warnings": warnings})
+                               template=template, asset_id=asset_id, score=score,
+                               features={"start": start, "end": end, "fit": fit, "warnings": warnings, "candidate_id": candidate_id})
+    if candidate_id:
+        from hh.models import Candidate
+
+        cand = s.get(Candidate, candidate_id)
+        if cand:
+            cand.status, cand.draft_id = "drafted", d.id
     return d, warnings
 
 
@@ -143,7 +150,8 @@ def _job_reel(p: dict) -> None:
     with db.session_scope() as s:
         d, _ = make_reel_draft(s, st, get_storage(st), p["asset_id"], p["start"], p["end"], template=p.get("template", "match_highlight"),
                                title=p.get("title", ""), game=p.get("game"), players=p.get("players"), fit=p.get("fit", "crop"),
-                               focus_x=p.get("focus_x", 0.5), sponsor=p.get("sponsor"))
+                               focus_x=p.get("focus_x", 0.5), sponsor=p.get("sponsor"), score=p.get("score"),
+                               candidate_id=p.get("candidate_id"))
         submit(s, st, d)
 
 

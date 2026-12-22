@@ -181,3 +181,5 @@ def _process_asset(payload: dict) -> None:
         a = s.get(SourceAsset, payload["asset_id"])
         if a and a.status == "stored":
             a.status = "ready"
+            if a.kind == "video" and a.category in get_tuning().highlights.analyze_categories:
+                jobs.enqueue(s, "analyze_asset", {"asset_id": a.id}, dedupe_key=f"analyze:{a.id}")

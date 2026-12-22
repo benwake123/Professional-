@@ -273,3 +273,26 @@ class Escalation(Base):
     @property
     def code(self) -> int:
         return 2000 + self.id
+
+
+# ============================================================ Week 7 tables
+class Candidate(Base):
+    """A proposed highlight window inside a source video, with its features.
+    Kept (with outcomes) so later weeks can learn from approvals."""
+    __tablename__ = "candidates"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(Integer, index=True)
+    start: Mapped[float] = mapped_column(Float)
+    end: Mapped[float] = mapped_column(Float)
+    s_rules: Mapped[float] = mapped_column(Float, default=0.0)
+    s_ai: Mapped[float | None] = mapped_column(Float, nullable=True)
+    score: Mapped[float] = mapped_column(Float, default=0.0)  # final: hybrid if AI scored else rules
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # new | auto_draft | shortlist | skipped | needs_review | drafted
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    features: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ai: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
