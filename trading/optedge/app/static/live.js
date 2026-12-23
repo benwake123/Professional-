@@ -11,7 +11,7 @@ class Stopped extends Error {}
 /** A ticket, or an open trade with its odds, in the one form the stage draws. */
 export function deal(x) {
   const t = x.trade || x, n = Math.max(t.contracts, 1), odds = x.trade ? x.odds : x.odds, net = t.net ?? t.worst ?? t.mid, up = 100 * n * t.unit * t.target, down = 100 * n * t.unit * t.stop, k = t.legs, put = k.length > 1;
-  return { key: (x.trade ? "t" : "k") + t.id, id: x.trade ? t.id : null, sym: t.sym, engine: t.engine, odds, score: t.score, contracts: n, net, up, down, last: t.last_day, opened: t.opened, name: `${t.sym} ${put ? `${k[0].strike}/${k[1].strike} put spread` : `${k[0].strike} call`}`, expiry: k[0].expiry, sessions: t.sessions,
+  return { key: (x.trade ? "t" : "k") + t.id, id: x.trade ? t.id : null, sym: t.sym, engine: t.engine, odds, score: t.score, contracts: n, net, up, down, last: t.last_day, opened: t.opened, name: `${t.sym} ${put ? `${k[0].strike}/${k[1].strike} put spread` : `${k[0].strike} ${k[0].right > 0 ? "call" : "put"}`}`, expiry: k[0].expiry, sessions: t.sessions,
     legs: k.map(l => ({ ...l, text: `${l.side > 0 ? "Buy" : "Sell"} ${l.strike} ${l.right > 0 ? "call" : "put"}` })), words: { target: `Take profit ${usdSigned(up)}`, stop: `Stop ${usdSigned(-down)}`, time: `Time limit: ${short(t.last_day)}` } };
 }
 const point = (t, x) => { const L = Math.max(x.sessions || t.sessions || 5, 1), T = t.target, S = t.stop, pts = [[0, 0]]; for (const [d, v] of (t.trail || []).map((q, i, a) => [i === a.length - 1 ? x.day : null, q[1], q[0]])) pts.push([d, height(v, T, S)]); const n = pts.length - 1; return pts.map(([d, y], i) => [clamp((i === 0 ? 0 : d ?? Math.max(x.day - (n - i), 0)) / L), y]); };

@@ -1,22 +1,26 @@
 """The long daily history behind the filter, downloaded once and topped up before every decision.
 
-Yahoo Finance: S&P 500, Nasdaq-100, VXN, SPY, QQQ, 13-week bill. CBOE: VIX, VIX3M and SKEW.
+Yahoo Finance: S&P 500, Nasdaq-100, VXN, SPY, QQQ, 13-week bill, and the Treasury bond ETFs IEF and TLT with their dividends. CBOE: VIX, VIX3M and SKEW.
 Kept in state/history.parquet on this computer; nothing is redistributed.
 """
 from __future__ import annotations
 
 import io
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import requests
 
+from ..live.clock import is_session
 from .tape import History
 
-YAHOO = {"SPX": "^GSPC", "NDX": "^NDX", "VIX": "^VIX", "VXN": "^VXN", "VIX3M": "^VIX3M", "SPY": "SPY", "QQQ": "QQQ", "RATE": "^IRX"}
+YAHOO = {"SPX": "^GSPC", "NDX": "^NDX", "VIX": "^VIX", "VXN": "^VXN", "VIX3M": "^VIX3M", "SPY": "SPY", "QQQ": "QQQ", "RATE": "^IRX", "IEF": "IEF", "TLT": "TLT"}
+BONDS = ("IEF", "TLT")             # adjusted for dividends. Only the challenger needs them, so the filter never waits for them
 COLS = ["open", "high", "low", "close"]
 TERM = "2009-09-18"                # first day of the exchange's own VIX3M file. Yahoo has three more years, but the tested models never saw them
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -31,12 +35,36 @@ def official() -> list[pd.DataFrame]:
     with ThreadPoolExecutor(3) as ex: return list(ex.map(cboe, ("VIX", "VIX3M", "SKEW")))
 
 
-def yahoo(period: str) -> pd.DataFrame:
+def yahoo(period: str, last: date, keys=tuple(YAHOO)) -> pd.DataFrame:
     import yfinance as yf
-    raw = yf.download(list(YAHOO.values()), period=period, interval="1d", auto_adjust=False, group_by="ticker", threads=True, progress=False); out = []
-    for k, t in YAHOO.items():
-        d = raw[t][["Open", "High", "Low", "Close"]].dropna(subset=["Close"]); d.columns = COLS; d.index = pd.DatetimeIndex(d.index).tz_localize(None).normalize(); out.append(d.rename_axis("date").reset_index().assign(sym=k))
+    raw = yf.download([YAHOO[k] for k in keys], period=period, interval="1d", auto_adjust=False, group_by="ticker", threads=True, progress=False); out = []
+    for k in keys: out.append(bars(raw[YAHOO[k]], k, last - timedelta(28), last).rename_axis("date").reset_index().assign(sym=k))
     return pd.concat(out)[["sym", "date", *COLS]]
+
+
+def bars(d: pd.DataFrame, key: str, since: date, last: date) -> pd.DataFrame:
+    """Yahoo's daily bars with our column names, without holes between `since` and the finished session `last`; the bond ETFs adjusted for dividends."""
+    o = d[["Open", "High", "Low", "Close", "Adj Close"]].set_axis([*COLS, "adj"], axis=1); o.index = pd.DatetimeIndex(o.index).tz_localize(None).normalize(); o = mend(o[o.close.notna() | (o.index > pd.Timestamp(last))], key, since, last); return o[COLS].mul((o.adj / o.close).bfill().fillna(1.), axis=0) if key in BONDS else o[COLS]
+
+
+_HALF: dict[str, tuple[float, pd.DataFrame]] = {}        # half-hour bars by ticker, kept for ten minutes
+
+
+def mend(o: pd.DataFrame, key: str, since: date, last: date) -> pd.DataFrame:
+    """Now and then Yahoo loses a finished day for some hours (on 2026-12-23 it was the day before, for every ticker), and the filter would take two days for one.
+    Such days are rebuilt from the half-hour bars, whose last price is typically within 0.02% of the official close."""
+    days = [last - timedelta(i) for i in range((last - since).days)]; gone = [d for d in map(pd.Timestamp, days) if is_session(d.date()) and d not in o.index and len(o) and d > o.index[0]]
+    if not gone: return o
+    if key not in _HALF or time.monotonic() - _HALF[key][0] > 600: _HALF[key] = time.monotonic(), half_hours(key)
+    q = _HALF[key][1]
+    if not len(q): return o
+    x = q.groupby(pd.DatetimeIndex(q.index).tz_localize(None).normalize()).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"}).set_axis(COLS, axis=1); return pd.concat([o, x[x.index.isin(gone)]]).sort_index()
+
+
+def half_hours(key: str) -> pd.DataFrame:
+    import yfinance as yf
+    try: return yf.Ticker(YAHOO[key]).history(period="1mo", interval="30m", auto_adjust=False).dropna(subset=["Close"])
+    except Exception: return pd.DataFrame()                                          # then the hole stays, and the page says so
 
 
 def merge(old: pd.DataFrame | None, *new: pd.DataFrame) -> pd.DataFrame:
@@ -44,9 +72,18 @@ def merge(old: pd.DataFrame | None, *new: pd.DataFrame) -> pd.DataFrame:
     d = pd.concat([x for x in (old, *new) if x is not None and len(x)], ignore_index=True); return d.drop_duplicates(["sym", "date"], keep="last").sort_values(["sym", "date"]).reset_index(drop=True)
 
 
-def download() -> pd.DataFrame:
+def link(new: pd.DataFrame, old: pd.DataFrame) -> pd.DataFrame:
+    """Every dividend changes all earlier adjusted prices. Brings the bond rows of `new` to the level of `old` on the last day that both have, so that the two can be joined."""
+    new = new.copy()
+    for s in BONDS:
+        a, b = (x[x.sym == s].set_index("date").close for x in (new, old)); both = a.index.intersection(b.index)
+        if len(both): new.loc[new.sym == s, COLS] *= b[both[-1]] / a[both[-1]]
+    return new
+
+
+def download(last: date) -> pd.DataFrame:
     """Everything since 1985."""
-    with ThreadPoolExecutor(2) as ex: y, c = ex.submit(yahoo, "max"), ex.submit(official); d = merge(y.result(), *c.result())
+    with ThreadPoolExecutor(2) as ex: y, c = ex.submit(yahoo, "max", last), ex.submit(official); d = merge(y.result(), *c.result())
     return check(d[d.date >= "1985-10-01"].reset_index(drop=True))
 
 
@@ -57,9 +94,11 @@ def check(d: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def top_up(d: pd.DataFrame) -> pd.DataFrame:
+def top_up(d: pd.DataFrame, last: date) -> pd.DataFrame:
     """Add everything since the last stored day (at least a month, so that late corrections are picked up)."""
-    gap = (pd.Timestamp.now().normalize() - d.date.max()).days; new = [yahoo("1mo" if gap < 25 else "1y" if gap < 350 else "max")]
+    gap = (pd.Timestamp.now().normalize() - d.date.max()).days; new = [yahoo("1mo" if gap < 25 else "1y" if gap < 350 else "max", last, [k for k in YAHOO if k not in BONDS])]
+    try: new.append(yahoo("max", last, BONDS))                                              # always in full, because dividends change the past
+    except Exception: logging.getLogger(__name__).warning("no bond prices")
     try: new += official()
     except (requests.RequestException, KeyError, ValueError): pass                   # Yahoo's copy will do until the exchange answers again
     return merge(d, *new)
@@ -67,7 +106,7 @@ def top_up(d: pd.DataFrame) -> pd.DataFrame:
 
 def load(path: Path, done) -> pd.DataFrame:
     """The history up to `done`, the last finished session: what is still moving is not history."""
-    path = Path(path); d = pd.read_parquet(path) if path.exists() else None; d = download() if d is None or not len(d) else top_up(d); d = d[d.date <= pd.Timestamp(done)].reset_index(drop=True); path.parent.mkdir(parents=True, exist_ok=True); d.to_parquet(path); return d
+    path = Path(path); d = pd.read_parquet(path) if path.exists() else None; last = pd.Timestamp(done).date(); d = download(last) if d is None or not len(d) else top_up(d, last); d = d[d.date <= pd.Timestamp(done)].reset_index(drop=True); path.parent.mkdir(parents=True, exist_ok=True); d.to_parquet(path); return d
 
 
 def pack(d: pd.DataFrame) -> History:

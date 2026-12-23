@@ -11,27 +11,41 @@ Calls are held for three trading days on average and put spreads for five, never
 
 It cannot trade real money: the only trading address in the code is Alpaca's paper one. This is a research project, not investment advice.
 
+What every file is for, in one sentence each: [file_structure.md](../file_structure.md).
+
 ## What it made in tests
 
-The rules were frozen in writing before any of these years was opened, and each test was run once ([protocol](reports/PROTOCOL.md)). Standard risk level, all costs included:
+The rules were frozen in writing before any of these years was opened, and each test was run once ([protocol](reports/PROTOCOL.md)). Standard risk level, real option quotes, all costs included:
 
-| Year | OptEdge | Hold SPY | Hold QQQ | Option prices |
-|---|---|---|---|---|
-| 2023 | **+72%** | +26% | +55% | real quotes |
-| 2024 | **+87%** | +25% | +26% | real quotes |
-| 2025 | **+39%** | +19% | +22% | real quotes |
-| 2026 to 21 December | +22%, but probably between −5% and +18% on real prices | +9% | +11% | modelled, and they run high |
+| Year | OptEdge | Hold SPY | Hold QQQ |
+|---|---|---|---|
+| 2023 | **+72%** | +26% | +55% |
+| 2024 | **+87%** | +25% | +26% |
+| 2025 | **+39%** | +19% | +22% |
+| 2026 to 21 December | **−17%** | +9% | +11% |
 
-From 2023 to 2025 that is +65% a year over 1,367 trades. 65% of them made money, and at the worst point the account was 46% below its peak.
+From 2023 to 2026 that is **+39% a year** over 1,768 trades. 62% of them made money, and at the worst point the account was 46% below its peak.
 
 The goal was 100% a year with almost every trade a winner. **It does not get there.** What to know before trusting it:
 
-* **Mostly it is leverage.** It moves about 2.2 times as much as the index. That much index, bought with borrowed money, would have made about 57% a year from 2023 to 2025. The difference is too small to tell from luck.
-* **Falls of 45% are part of it.** If the past continues, a year at this risk level doubles the account 32% of the time and ends in a loss 15% of the time. If only half of the past gains continue, it is 12% and 35%.
-* **Two trades in three win, not nearly all.** Put spreads win 87% of the time, but a loss costs about four times what a win brings. Calls win half the time, and a winner makes +89% where a loser costs 60%. Without their stop the put spreads would win 95% of the time and earn about the same, but in the development years the worst day would have cost 37% of the account instead of 12%.
+* **Mostly it is leverage.** It moves about 2.1 times as much as the index. That much index, bought with borrowed money, would have made 44% a year from 2023 to 2026. So in the years it had never seen, it has not beaten the index.
+* **It can lose in a good year.** In 2026 calls were about 14% dearer than in earlier years with the same VIX, and it lost money while the index rose.
+* **Falls of 45% are part of it.** If the past continues, a year at this risk level doubles the account 31% of the time and ends in a loss 15% of the time. If only half of the past gains continue, it is 12% and 36%.
+* **Three trades in five win, not nearly all.** Put spreads win 85% of the time, but a loss costs about four times what a win brings. Calls win 47% of the time, and a winner makes +87% where a loser costs 60%. Without their stop the put spreads would win 95% of the time and earn about the same, but in the development years the worst day would have cost 37% of the account instead of 12%.
 * **It needs about $10,000 or more.** One contract is too big a share of a smaller account.
 
 All results, including what failed, are in the [research notes](reports/RESEARCH.md).
+
+### The challenger
+
+In December 2026 a third version was built to earn more. In the years it was developed on it made +116% a year instead of +68%. In the years it had never seen it made +23% instead of +39%, so it was not used.
+
+The parts of it that passed their own test now trade on a second practice account, the **challenger**:
+
+* It buys twice as many calls when funds with a fixed mix of 60% stocks and 40% bonds are short of stocks and have to buy.
+* It owns a TLT bond call for the last three trading days of each month, and after months in which stocks led, a TLT put for the next five.
+
+Both accounts run side by side from 23 December 2026 to 21 December 2027. Whichever earned more for its risk sets the rules of the main account from then on. One year proves little, but every past year has been looked at by now, so this is the only fair test left.
 
 ## Start it
 
@@ -91,6 +105,7 @@ shows the open trades and what it would do now.
 |---|---|
 | Live | The model at work in 3-D: 43 readings, five votes, one score, then the trade in its target-and-stop box and the 1,000 most similar past days. Every order plays as a short scene. **Time machine** replays any year since 1998 day by day, **Show an entry** plays the entry scene |
 | Trades | Today's decisions with the reasons, open trades, closed trades, a download |
+| Challenger | The race between the two accounts, what the mixed funds have to do, the next bond trades, the challenger's own trades |
 | Track record | Every test above, year by year, with a table behind each chart |
 | Odds | What a year can look like at each risk level |
 | How it works | The rules, the maths, what was tried and dropped, what can go wrong |
@@ -104,11 +119,14 @@ The built-in account starts with $100,000 and trades at the quoted bid and ask. 
 2. Set the options level to 3, which put spreads need.
 3. Create a key, then enter it under **Settings** in the dashboard.
 
+The challenger stays on its built-in account and sends nothing to Alpaca.
+
 The keys are stored in `secrets/alpaca.json` on your computer, readable only by you, and never leave it except to Alpaca. The order handling is tested against a copy of Alpaca's documented behaviour, **not yet against the real service**, so watch the first day.
 
 ## Good to know
 
 * Data comes from Yahoo Finance and CBOE. Yahoo clears many option quotes around midnight, so open trades then show their last traded price, and nothing is traded until live quotes are back.
+* Yahoo sometimes loses a whole day of its daily prices. The program notices and rebuilds the day from half-hour prices.
 * Stops are checked once a day. A crash overnight goes straight through them: a day like October 1987 would cost about half the account at the standard level.
 * It only listens on your own computer. Other programs and websites cannot send it orders.
 
@@ -117,7 +135,7 @@ The keys are stored in `secrets/alpaca.json` on your computer, readable only by 
 | Folder | |
 |---|---|
 | `optedge/rules.py` | the strategy in one page: every number that matters |
-| `optedge/filter/` | readings, the five models, the score and its explanation, look-alike days |
+| `optedge/filter/` | readings, the five models, the score and its explanation, look-alike days, and the challenger's two signals |
 | `optedge/live/` | quotes, daily decision, accounts, orders, exchange calendar |
 | `optedge/app/` | the dashboard: a small web server, the 3-D stage (`gl.js`, `scenes.js`, `live.js`), charts |
 | `optedge/backtest/`, `pricing/`, `vol/`, `mdp/`, `ml/`, `models/`, `features/`, `data/` | backtests, Black–Scholes, Heston and Bates, GARCH and HAR, decision processes, simulations |

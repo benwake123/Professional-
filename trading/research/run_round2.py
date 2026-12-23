@@ -1,4 +1,4 @@
-"""Repeats the second research round, from the price model to the numbers on the dashboard. Needs get_data.py and get_round2.py first.
+"""Repeats the second research round, from the price model to the locked tests. Needs get_data.py and get_round2.py first. The numbers on the dashboard come at the end of run_round3.py.
 
     python research/run_round2.py
 
@@ -18,7 +18,7 @@ STAGES = (                                                                      
     ("s116_account",),                                                          # whole accounts, final scores
     ("s117_mdp_exit", "s118_stress"), ("s119_final_tests dry",),                # exits as a decision process; stress and luck; rehearsal of the locked test
     ("s119_final_tests 2023", "s119_final_tests 2026"),                         # the locked tests
-    ("s120_real_2026 check", "s120_real_2026 2026"), ("s121_results",))         # 2026 against real volatility surfaces; everything the dashboard shows
+    ("s120_real_2026 check", "s120_real_2026 2026"))                            # 2026 against real volatility surfaces
 
 
 def step(cmd: str) -> None:
@@ -28,7 +28,10 @@ def step(cmd: str) -> None:
     print(f"{cmd:26} {time.time() - t:5.0f} s", flush=True)
 
 
-if __name__ == "__main__":
+def run(stages) -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
-    for s in STAGES:
+    for s in stages:
         with ThreadPoolExecutor(len(s)) as ex: list(ex.map(step, s))
+
+
+if __name__ == "__main__": run(STAGES)

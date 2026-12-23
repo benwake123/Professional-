@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 
 from ..rules import CUT, SYMS, engine_for
+from . import flows, monthend
 from .gate import FIRST, KINDS, LEAST, NAMES, RANK, Year, explain, rank, table, train
-from .history import merge, pack
+from .history import BONDS, link, merge, pack
 from .lookalike import LOOK, Trade, forecast
 from .tape import tapes
 from .words import GROUPS, INPUTS, show
@@ -31,6 +32,19 @@ class Mind:
     tapes: dict
     raw: pd.DataFrame                      # price history
     _why: dict = field(default_factory=dict)
+
+    @cached_property
+    def flow(self) -> dict | None:
+        """What the 60/40 funds have to do (flows.py). None when the prices of the bond ETFs are missing or old."""
+        s = self.closes("SPX"); b = [self.closes(k) for k in BONDS]; return flows.today(s[s.index >= b[0].index[0]], *b) if all(len(x) for x in b) else None
+
+    @cached_property
+    def around(self) -> dict | None:
+        """How long bonds moved around the ends of past months."""
+        return monthend.picture(self.closes("TLT"), self.leads) if len(self.leads) else None
+
+    @cached_property
+    def leads(self) -> pd.Series: return flows.lead(self.closes("SPX"), self.closes("TLT"))
 
     @cached_property
     def rows(self) -> dict[str, pd.DataFrame]: return {s: g for s, g in self.D.groupby("sym")}
@@ -54,6 +68,7 @@ class Mind:
         q = self.rows[sym]; k = q.date.dt.year == year.year; cols, _, z, C = self._inputs(sym, year, q.index.to_numpy()[k.to_numpy()]); r = lambda a, n: np.round(a, n).tolist(); h = self.tapes[sym].P[k.to_numpy(), 3]; return {"keys": cols, "labels": [INPUTS[c][0] for c in cols], "groups": [GROUPS[INPUTS[c][1]] for c in cols], "score": r(q.score[k].fillna(.5).to_numpy(), 3), "votes": r(q.loc[k, list(KINDS)].fillna(.5).to_numpy(), 2), "odd": r(z, 1), "push": r(C.mean(axis=2), 2), "price": r(h, 2)}
 
     def forecast(self, sym: str, spot: float, trade: Trade) -> dict:
+        if sym not in self.rows: return monthend.forecast(self.closes(sym), self.leads, float(np.log1p(self.closes("RATE").iloc[-1] / 100)), spot, trade)
         q = self.rows[sym]; return forecast(self.tapes[sym], q[list(LOOK)], len(q) - 1, spot, trade)
 
     def view(self, sym: str) -> dict:
@@ -76,11 +91,13 @@ class Brain:
         self.day = session
 
     @property
-    def newest(self) -> date: return self.raw.date.max().date()
+    def newest(self) -> date:
+        """The last finished session that the history has for both indices and both ETFs."""
+        return self.raw[self.raw.sym.isin(["SPX", "NDX", *SYMS])].groupby("sym").date.max().min().date()
 
     def see(self, prices) -> Mind:
         """Score the newest day: finished sessions come from the history, later ones from `prices`. The first call trains one set of models per year (a few seconds); later calls reuse them."""
-        have = self.raw[self.raw.date <= pd.Timestamp(prices.session)]; raw = merge(prices.table, have); h = pack(raw); T = tapes(h, SPREADS, syms=SYMS); D = table(h, T); now = prices.session.year; key = pd.MultiIndex.from_frame(D[["date", "sym"]]); P = pd.DataFrame(np.nan, D.index, list(KINDS)); yr = D.date.dt.year; X = D[[c for c in D.columns if c not in ("date", "state", "sym", "y")]]
+        have = self.raw[self.raw.date <= pd.Timestamp(prices.session)]; raw = merge(link(prices.table, have), have); h = pack(raw); T = tapes(h, SPREADS, syms=SYMS); D = table(h, T); now = prices.session.year; key = pd.MultiIndex.from_frame(D[["date", "sym"]]); P = pd.DataFrame(np.nan, D.index, list(KINDS)); yr = D.date.dt.year; X = D[[c for c in D.columns if c not in ("date", "state", "sym", "y")]]
         first = max(FIRST, int(yr.min()) + 4); need = [y for y in range(first, now + 1) if y not in self.years]
         if need:
             from concurrent.futures import ThreadPoolExecutor

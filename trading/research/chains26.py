@@ -26,7 +26,7 @@ def load(sym, start="2026-01-01", end=FREE, max_dte=70, unlock=None):
     if p.exists(): return pd.read_parquet(p)
     days = [d for d in sorted(glob.glob(f"{SRC}/{sym.lower()}-option/data/*/*/*")) if start <= "-".join(Path(d).parts[-3:]) <= end]
     with ProcessPoolExecutor(6) as ex: Q = pd.concat([x for x in ex.map(_day, [(sym, d, max_dte) for d in days]) if x is not None])
-    px = closes([sym])[sym]; Q = Q[Q.date.isin(px.index)]; Q["spot"] = px.reindex(Q.date).to_numpy(); Q["dte"] = (Q.e - Q.date).dt.days; Q.to_parquet(p); return Q
+    px = closes([sym])[sym]; Q = Q[Q.date.isin(px.index)]; Q["spot"] = px.reindex(Q.date).to_numpy(); Q["dte"] = (Q.e - Q.date).dt.days; Q.to_parquet(p); return pd.read_parquet(p)      # not Q itself: an evening with an empty file makes its prices plain objects in memory, which nothing can sort
 
 
 def closes(syms, start="2025-11-01"):

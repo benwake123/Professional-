@@ -73,6 +73,11 @@ def sessions_since(start: date, end: date) -> int:
     return n
 
 
+def left_in_month(d: date) -> int:
+    """Trading days of this month after d."""
+    end = date(d.year + d.month // 12, d.month % 12 + 1, 1); return sum(is_session(d + timedelta(i)) for i in range(1, (end - d).days))
+
+
 def status(now: datetime | None = None) -> dict:
     """Where we are in the trading day, and which session the current prices belong to.
 

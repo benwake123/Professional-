@@ -14,9 +14,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..filter.history import COLS, YAHOO, load
+from ..filter.history import BONDS, COLS, YAHOO, bars, load
 from ..rules import SYMS
-from .clock import ET
+from .clock import ET, add_sessions
 
 TICKERS = {**YAHOO, "SKEW": "^SKEW"}
 NAME = {"SPX": "S&P 500", "NDX": "Nasdaq-100"}
@@ -65,15 +65,23 @@ def _when(x) -> datetime:
     return pd.Timestamp(x).tz_convert(ET).to_pydatetime() if isinstance(x, pd.Timestamp) else datetime.fromtimestamp(int(x), ET)
 
 
-def _bars(key: str, period: str) -> tuple[pd.DataFrame, float, datetime]:
+def _bars(key: str, period: str, since: date, last: date) -> tuple[pd.DataFrame, float, datetime]:
     import yfinance as yf
-    t = yf.Ticker(TICKERS[key]); d = t.history(period=period, auto_adjust=False)[["Open", "High", "Low", "Close"]]; m = t.history_metadata; d.columns = COLS; d.index = pd.DatetimeIndex(d.index).tz_localize(None).normalize(); return d, float(m["regularMarketPrice"]), _when(m["regularMarketTime"])
+    t = yf.Ticker(TICKERS[key]); d = bars(t.history(period=period, auto_adjust=False), key, since if key in YAHOO else last, last); m = t.history_metadata; return d, float(m["regularMarketPrice"]), _when(m["regularMarketTime"])
+
+
+def _try(key: str, *what):
+    """Like _bars, but patient, and without bond prices the show goes on."""
+    try: return _retry(lambda: _bars(key, *what))
+    except QuoteError:
+        if key in BONDS: return None
+        raise
 
 
 def latest(session: date, since: date) -> Prices:
     """Daily bars from `since` to the newest price, for everything the filter reads."""
-    gap = (session - since).days; period = "1mo" if gap < 20 else "1y" if gap < 340 else "max"
-    with ThreadPoolExecutor(len(TICKERS)) as ex: got = dict(zip(TICKERS, ex.map(lambda k: _retry(lambda: _bars(k, period)), TICKERS)))
+    gap = (session - since).days; last = add_sessions(session, -1); period = "1mo" if gap < 20 else "1y" if gap < 340 else "max"
+    with ThreadPoolExecutor(len(TICKERS)) as ex: got = {k: v for k, v in zip(TICKERS, ex.map(lambda k: _try(k, period, since, last), TICKERS)) if v}
     return check({k: v[0] for k, v in got.items()}, {k: v[1:] for k, v in got.items()}, session)
 
 
@@ -90,6 +98,7 @@ def check(bars: dict[str, pd.DataFrame], last: dict[str, tuple[float, datetime]]
             if len(d) == 0 or (day - d.index[-1]).days > 6: raise QuoteError(f"{s} has been missing for days, so the filter cannot be trusted.")
             warn.append(f"No {s} value for {session:%b %-d} yet, so the last one is used."); d.loc[day] = [d.close.iloc[-1]] * 4
         if have and new and s == "VIX" and (last["SPY"][1] - ts).total_seconds() > 2700 and last["SPY"][1].hour < 16: warn.append(f"The VIX value is from {ts:%-I:%M %p}, so it may be out of date.")
+        if s in BONDS and (not have or len(d) < 2 or abs(np.log(d.close.iloc[-1] / d.close.iloc[-2])) > .10): warn.append(f"No usable {s} price for {session:%b %-d}, so the challenger does without the signals from bonds."); continue
         if s in (*SYMS, *NAME) and len(d) > 1 and abs(np.log(d.close.iloc[-1] / d.close.iloc[-2])) > .15: raise QuoteError(f"The {NAME.get(s, s)} price ({d.close.iloc[-1]:,.2f}) is more than 15% away from the previous close. Not trading on it.")
         out.append(d.rename_axis("date").reset_index().assign(sym=s))
     t = pd.concat(out, ignore_index=True)[["sym", "date", *COLS]]; g = {s: x.close.to_numpy() for s, x in t.groupby("sym")}

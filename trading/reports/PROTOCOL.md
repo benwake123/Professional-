@@ -152,7 +152,7 @@ Real options cost 7 to 9% more than the model said. As a whole account (standard
 | 2011-2022 | +68.4% a year | +91.3% a year |
 | 2023-2025 | +65.3% a year | +181.2% a year |
 
-There are no real 2026 quotes for QQQ in any free source found. With SPY on real prices, the whole account of 2026 comes to:
+No real 2026 quotes for QQQ had been found when this was written. With SPY on real prices, the whole account of 2026 comes to:
 
 | QQQ calls in 2026 | Account, standard level |
 |---|---|
@@ -161,6 +161,9 @@ There are no real 2026 quotes for QQQ in any free source found. With SPY on real
 | overrated by the model as much as the QQQ calls of 2023-2025 (11.8 points a trade) | -5% |
 
 **So the honest answer for 2026 is somewhere between -5% and +18%, not +22%.** This check was made after the test (`s121`, `gap`). It changed no rule.
+
+> **Replaced on 2026-12-23.** A free source with complete 2026 quotes for both ETFs turned up after all. On these real quotes the second strategy **lost 17% in 2026**, worse than this whole range.
+> Everything above and below that rests on model prices for 2026 is too good. The real numbers are at the end of this page.
 
 ### What the results say
 
@@ -260,3 +263,103 @@ premium (standard error about 4 points), bond calls about +8% (8), bond puts abo
 * Passing is weak evidence (see the standard errors), failing as well. Everything is reported, whatever comes out.
 
 **Known flaw, same for both versions.** The stored scores of the last 14 sessions of 2026 have the sessions-left-in-the-month input too low (see above).
+
+## Test results (each test run once, 2026-12-23; nothing was changed afterwards)
+
+How the runs went: the first start of the 2026 test stopped with an error and had printed no result. The second start is the test. Every start is in `holdout_access.jsonl`.
+The error came from reading the raw files: an evening with an empty file turned the prices into a type that cannot be sorted. The second start read the copy saved by the first one, where they are proper numbers.
+(This page first gave another reason, too few quotes in one option series. That was wrong, and came out when the test was repeated from the raw files.)
+
+### Test 1: 2023-01-03 to 2025-12-23
+
+| | Trades | Winners | Stock calls: winners, average | Put spreads: winners, average of margin | Bond trades: winners, average | A year | Sharpe | Worst fall | 2023 | 2024 | 2025 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Second strategy, careful | 1370 | 65.0% | 49.6%, +12.2% | 87.0%, +1.21% | - | +34.8% | 1.20 | -25.8% | +36.2% | +42.5% | +25.6% |
+| **Second strategy, standard** | 1367 | 64.8% | 49.6%, +12.2% | 86.8%, +1.16% | - | **+65.3%** | **1.18** | **-45.6%** | +72.1% | +87.0% | +39.3% |
+| Second strategy, aggressive | 1372 | 64.9% | 49.6%, +12.2% | 86.9%, +1.18% | - | +94.5% | 1.15 | -65.8% | +107.9% | +143.9% | +43.6% |
+| Third version, careful | 1043 | 69.2% | 47.0%, +7.1% | 86.9%, +1.20% | 56.9%, +10.4% | +34.7% | 1.27 | -24.5% | +53.7% | +30.6% | +21.2% |
+| **Third version, standard** | 1046 | 69.2% | 47.0%, +7.1% | 86.8%, +1.17% | 56.9%, +10.4% | **+68.0%** | **1.25** | **-42.4%** | +114.2% | +61.5% | +36.0% |
+| Third version, aggressive | 1052 | 69.5% | 47.0%, +7.1% | 87.1%, +1.22% | 56.9%, +10.4% | +98.0% | 1.20 | -58.3% | +183.0% | +90.9% | +42.1% |
+
+### Test 2: 2026-01-02 to 2026-12-21, real quotes for everything
+
+| | Trades | Winners | Stock calls: winners, average | Put spreads: winners, average of margin | Bond trades: winners, average | Result | Sharpe | Worst fall |
+|---|---|---|---|---|---|---|---|---|
+| Second strategy, careful | 403 | 54.8% | 38.1%, -3.4% | 80.5%, -0.31% | - | -7.2% | -0.22 | -25.2% |
+| **Second strategy, standard** | 401 | 54.1% | 38.1%, -3.4% | 79.0%, -0.35% | - | **-17.1%** | **-0.24** | **-43.9%** |
+| Second strategy, aggressive | 403 | 54.1% | 38.1%, -3.4% | 78.6%, -0.28% | - | -33.8% | -0.22 | -64.3% |
+| Third version, careful | 294 | 60.2% | 40.7%, -7.4% | 79.5%, -0.42% | 20.0%, -26.2% | -27.1% | -1.38 | -34.4% |
+| **Third version, standard** | 294 | 60.5% | 40.7%, -7.4% | 80.1%, -0.37% | 20.0%, -26.2% | **-51.3%** | **-1.54** | **-59.1%** |
+| Third version, aggressive | 300 | 60.0% | 40.7%, -7.4% | 78.4%, -0.56% | 20.0%, -26.2% | -68.7% | -1.48 | -76.4% |
+| *Hold SPY* | | | | | | +8.5% | 0.59 | -11.6% |
+| *Hold QQQ* | | | | | | +10.9% | 0.57 | -19.9% |
+
+### The decision
+
+Both tests in a row, standard level:
+
+| | A year | Sharpe | Worst fall | $1 became |
+|---|---|---|---|---|
+| **Second strategy** | **+39.4%** | **0.89** | -45.6% | $3.71 |
+| Third version | +23.3% | 0.66 | -67.0% | $2.29 |
+| *Hold SPY* | +19.3% | 1.22 | -18.8% | $2.01 |
+| *Hold QQQ* | +27.4% | 1.25 | -22.8% | $2.60 |
+
+**The third version is rejected (0.66 is below 0.89). The second strategy stays.** The parts, by the rules fixed beforehand:
+
+| Part | Result | |
+|---|---|---|
+| Week rule for calls | +3.8% a trade (542 calls), against +8.8% for calls with the old exits bought later in the week | failed |
+| Double size when the 60/40 funds are short of stocks | +13.0% (182 calls, standard error 6.2) against -0.9% (360 calls, 3.6). In 2026 alone it was -8.8% against -5.9% | passed |
+| Bond calls | +1.3% (44 trades, standard error 7.3). 2026 alone: -26.7% (9 trades) | passed, barely |
+| Bond puts | +5.3% (29 trades, standard error 14.8). 2026 alone: -25.5% (6 trades) | passed, barely |
+
+"Passed" means only that the number is on the right side of the line. None of the three is far enough from it to be sure.
+
+### What this says about the second strategy
+
+* **2023 to 2026 on real quotes: +39.4% a year, Sharpe 0.89, worst fall -45.6%, 1,768 trades, 62% winners.** The expectation written down in the beginning was 0.7 to 0.9 and 25 to 45% a year.
+* It moved 2.1 times as much as SPY and QQQ. That much index on borrowed money would have made **+44% a year** with a Sharpe ratio of 1.14 and a worst fall of -40%.
+  What the index does not explain is -3% a year (t = -0.2). **On data it had never seen, this strategy has not beaten simply owning more of the index.**
+* In 2026 the calls on the filter's days lost 3.4% on average, those on all days 6.2%. The filter still chose better days than average, but that was not enough.
+
+**Are the quotes of 2026 right?** (`s173`) The price of the ETF that calls and puts agree on is within 0.2 basis points (SPY) and 0.4 basis points (QQQ) of the real close in the middle of all evenings, so they were
+saved at the right time. Real calls cost 14% more than the model says, and the same calls made -3.5% on real quotes and +6.3% on the model. The model was wrong about 2026, not the quotes.
+
+---
+
+# The challenger: a race on days that nobody has seen
+
+## Frozen specification (written 2026-12-23, before its first trade)
+
+2023 to 2026 have now been opened for everything. No test on past data can decide any more. So the parts that passed run next to the second strategy, on a second practice account with the same start,
+the same quotes and the same risk level (`optedge/rules.py`, `RIVAL`; sizes from `s179`).
+
+| | Second strategy (main account) | Challenger (practice account) |
+|---|---|---|
+| Calls: when, contract, exits | score >= 0.50, 20-delta, +50% / -60% / 5 sessions | the same |
+| Calls: size | 1, 2 or 3 units by score, 0.75% each | 1 unit of 1.05%, or 2 when the 26 simulated 60/40 funds are in the lowest third of the last 750 sessions |
+| Put spreads | score < 0.50, 8% margin, 40% in all | the same |
+| Bond call | - | 6% in a 65-delta TLT call, three sessions before the last one of the month, sold at its close or at +100% / -75% |
+| Bond put | - | 2.4% in a 65-delta TLT put at the last close of a month in which stocks led bonds after 15 sessions, sold five sessions later or at +100% / -75% |
+
+Careful: 0.55% per unit, 5% / 25%, 3%, 1.2%. Aggressive: 1.7%, 10% / 50%, 9%, 3.6%.
+
+**What it would have done.** All of these years were known when it was put together, so this is no test:
+
+| Standard level | 2004-2010, model | 2011-2022 | 2023-2025 | 2026 | 2011-2026 |
+|---|---|---|---|---|---|
+| Second strategy | +42%, 0.87, -46% | +68%, 1.25, -40% | +65%, 1.18, -46% | -17%, -0.24, -44% | +61% a year, 1.16, -46% |
+| Challenger | +83%, 1.38, -37% | +97%, 1.57, -43% | +91%, 1.46, -45% | -38%, -0.79, -47% | +83% a year, 1.42, -49% |
+
+**The rule, fixed now.** The race starts on 2026-12-23 and ends after 250 trading days, on 2027-12-21. Whichever has the higher Sharpe ratio of its daily results over these days wins.
+If it is the challenger, the main account gets its rules with the next update. If not, the challenger is dropped. Until then neither of them changes. An error in the program may be repaired, and is written down here.
+
+The main account already owns two small put spreads on the first day, opened on 22 December. The challenger starts with the same money and no trades. Both spreads end by 31 December, so this can move the first few days a little.
+
+**How much that proves.** Not much, but more than another look at the past. The two move together closely (correlation 0.93). If the challenger's past advantage is real, it wins such a race 77% of the time.
+If both are equally good, it wins half the time (`s180`).
+
+## Errors repaired during the race
+
+None so far.

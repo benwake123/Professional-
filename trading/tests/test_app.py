@@ -65,6 +65,15 @@ def test_a_trade_from_ticket_to_download(page):
     c = page.get("/api/trades.csv").text.splitlines(); assert len(c) == 2 and c[1].startswith(f"{tid},SPY,spreads,0.3,") and page.get("/api/history").json()["QQQ"]
 
 
+def test_the_challenger_trades_by_itself_and_has_its_own_page_and_download(page):
+    t0 = time.time()
+    while not page.s.j.get("rival_done") and time.time() - t0 < 10: time.sleep(.05)
+    r = page.get("/api/rival").json(); assert [(e["sym"], e["action"]) for e in r["entries"]] == [("TLT", "NONE"), ("QQQ", "DONE"), ("SPY", "DONE")] and len(r["exits"]) == 2 and r["closed"] == [] and r["summary"]["bondcalls"] == {"n": 0}
+    c = r["race"]; assert c["now"]["main"] == 1 and c["now"]["rival"] < 1 and c["winner"] is None and c["length"] == 250 and len(c["days"]) == len(c["main"]) == len(c["rival"]) and r["equity"] < r["start"] == 100_000
+    mine, its = (page.get(f"/api/trades.csv{q}").text.splitlines() for q in ("", "?who=rival")); assert len(mine) == 1 and [x.split(",")[1:3] for x in its[1:]] == [["QQQ", "calls"], ["SPY", "spreads"]] and page.get("/api/plan").json()["exits"] == []
+    assert page.post("/api/exit", {"id": r["exits"][0]["trade"]["id"]}).status_code == 409                    # it belongs to the challenger: nobody closes it by hand
+
+
 def test_mistakes_get_a_clear_answer(page):
     k = page.get("/api/plan").json()["entries"][0]["ticket"]; assert page.post("/api/enter", {"ticket": k["id"], "contracts": 0}).status_code == 422
     r = page.post("/api/enter", {"ticket": "SPY-old"}); assert r.status_code == 409 and "Prices moved" in r.json()["error"]
@@ -103,8 +112,8 @@ def test_the_page_can_tell_that_the_program_was_restarted(page):
 
 def test_the_results_on_the_page_are_those_of_the_locked_tests():
     """The years 2023 to 2026 were opened once. If one of these numbers moves, something was run again that should not have been."""
-    R = json.loads((STATIC / "research.json").read_text()); u, now = R["periods"]["unseen"]["standard"], R["periods"]["y2026"]["standard"]; assert (u["cagr"], u["sharpe"], u["dd"], u["trades"], u["win"], u["win_calls"], u["win_spreads"]) == (65.3, 1.18, -45.6, 1367, 64.8, 49.6, 86.8) and (now["trades"], now["win"], now["dd"]) == (434, 57.8, -44.8)
-    y = {r["y"]: r["standard"] for r in R["years"]}; assert [y[k] for k in (2023, 2024, 2025, 2026)] == [72.1, 87.0, 39.3, 22.4] and list(y) == list(range(1997, 2027)) and len({len(v) for v in R["curve"].values()}) == 1 and set(R["odds"]) == set(R["levels"]) == {"careful", "standard", "aggressive"}
+    R = json.loads((STATIC / "research.json").read_text()); u, now, both = (R["periods"][k]["standard"] for k in ("unseen", "y2026", "both")); assert (u["cagr"], u["sharpe"], u["dd"], u["trades"], u["win"], u["win_calls"], u["win_spreads"]) == (65.3, 1.18, -45.6, 1367, 64.8, 49.6, 86.8) and (now["trades"], now["win"], now["dd"]) == (401, 54.1, -43.9) and (both["cagr"], both["sharpe"], both["dd"], both["trades"]) == (39.4, .89, -45.6, 1768)
+    y = {r["y"]: r["standard"] for r in R["years"]}; assert [y[k] for k in (2023, 2024, 2025, 2026)] == [72.1, 87.0, 39.3, -17.1] == [r["v2"] for r in R["rival"]["years"][-4:]] and list(y) == list(range(1997, 2027)) and len({len(v) for v in R["curve"].values()}) == 1 and set(R["odds"]) == set(R["levels"]) == {"careful", "standard", "aggressive"}
 
 
 def test_every_year_of_the_time_machine_fits_together():
@@ -112,7 +121,7 @@ def test_every_year_of_the_time_machine_fits_together():
     for year, q in json.loads(REPLAY.read_text()).items():
         d = date(int(year), 1, 1); days = []; n = len(q["equity"])
         while d.year == int(year): days += [d.isoformat()] if clock.is_session(d) else []; d = date.fromordinal(d.toordinal() + 1)
-        seen = {"year": int(year), "days": days, "etf": {"SPY": {"score": []}, "QQQ": {"score": []}}}; r = rerun(seen, q); assert len(r["days"]) == len(r["equity"]) == n and all(len(r["etf"][s]["score"]) == n for s in r["etf"]) and q["real"] == ("2011" <= year <= "2025"), year
+        seen = {"year": int(year), "days": days, "etf": {"SPY": {"score": []}, "QQQ": {"score": []}}}; r = rerun(seen, q); assert len(r["days"]) == len(r["equity"]) == n and all(len(r["etf"][s]["score"]) == n for s in r["etf"]) and q["real"] == (year >= "2011"), year
         assert n > 240 and n >= len(days) - (12 if year == "2026" else 4) and all(0 <= t[0] <= t[1] and t[4] >= 1 and len(t[6]) == t[1] - t[0] and t[7] >= 1 for t in r["trades"]), year
 
 

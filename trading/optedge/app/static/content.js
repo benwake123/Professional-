@@ -29,6 +29,11 @@ export const MODELS = [
   ["Statistical factor models", "Tested, off", "Stocks stretched away from their market and sector factors bounced by 0.5% in panics, too little to pay option costs."]];
 
 export const TESTED = [
+  ["Version 3: calls only early in the week, bonds, bigger bets", "Made +116% a year from 2011 to 2022, against +68% for version 2. Then +23% a year from 2023 to 2026, against +39%, so it was rejected. Two of its parts live on in the challenger"],
+  ["Call spreads, other deltas and other expiries", "The 20-delta call about three weeks out was the best contract in every period, and all of them lost in 2026"],
+  ["Skipping calls that look expensive", "Options were 14% dearer in 2026 than the model expected, but dear calls did no worse than cheap ones"],
+  ["Options on volatility, gold, single giants and Treasury auctions", "None survived costs in every period"],
+  ["Smaller trades when markets are nervous or after losses", "Same return for the risk, or worse"],
   ["Put spreads without a stop", "They win 95% of the time instead of 86% and earn about the same, but the worst day cost 37% of the account instead of 12%"],
   ["The same calls on IWM", "+2% per trade against +13% on SPY and QQQ"],
   ["Buying puts when the filter is bearish", "Lost money in every period"],
@@ -46,9 +51,18 @@ export const TESTED = [
   ["Neural network and boosted trees on the direction of the market", "Correlation with what happened next: about zero"]];
 
 export const LIMITS = [
-  ["It is a leveraged bet on rising markets.", "From 2023 to 2025 it moved about 2.2 times as much as the index, and earned about what that much index would have earned. If stocks fall for months, it loses."],
+  ["It is a leveraged bet on rising markets.", "From 2023 to 2026 it moved about 2.1 times as much as the index, and earned a little less than that much index would have earned: 39% a year against 44%. If stocks fall for months, it loses."],
   ["A sudden crash hurts most.", "Stops are checked once a day, so a gap goes straight through them. A repeat of October 1987 would cost an account at the standard level about half its value."],
+  ["A rising market is no guarantee.", "In 2026 SPY gained 8% and the tested account lost 17%. After the chosen days the market rose about as much as in other years, but calls were about 14% dearer, and fewer of them reached their target."],
   ["Most profit comes from a few strong years.", "Long stretches of going nowhere or down are normal. At the standard level the tested account was more than 20% below its best value on one day in four."],
   ["The tests assume the quoted prices.", "They buy at the ask, sell at the bid and use end-of-day quotes. With spreads twice as wide, the yearly return falls from 68% to 41%."],
   ["The past was searched.", "Many ideas were tried and the best ones kept, which flatters 1997 to 2022. The years after 2022 are the honest test, and they are only four."],
   ["Small accounts cannot follow it.", "Below about $10,000 one contract is too big a share of the account. In the test a $5,000 account lost money while larger ones grew."]];
+
+export const DIFFERENT = { head: ["", "Version 2, your account", "Challenger"], rows: [
+  ["When to buy calls", "Score 0.50 or higher", "The same"],
+  ["Size of a call", "0.75% of the account, two or three times that when the score is high", "1.05%, and twice that when the mixed funds are short of stocks"],
+  ["Put spreads", "8% margin each, 40% in all", "The same"],
+  ["Bond call", "None", "6% of the account in a TLT call for the last three trading days of the month. Take profit +100%, stop −75%"],
+  ["Bond put", "None", "2.4% in a TLT put for the five trading days after that, only if stocks were ahead of bonds after 15 trading days. Take profit +100%, stop −75%"],
+  ["Tested on unseen years", "Yes: +39% a year from 2023 to 2026, a little less than the same market risk in plain index would have paid", "Only in parts, so it has to prove itself here"]] };

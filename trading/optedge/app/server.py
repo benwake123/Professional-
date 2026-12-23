@@ -28,8 +28,8 @@ from ..live.broker import BrokerError
 from ..live.clock import sessions_since
 from ..live.desk import friday, title
 from ..live.quotes import QuoteError
-from ..live.service import ActionError, Service
-from ..rules import CALLS, SPREADS, SYMS
+from ..live.service import SECOND, ActionError, Service
+from ..rules import CALLS, ENGINES, SPREADS, SYMS
 
 STATIC, REPLAY = Path(__file__).with_name("static"), Path(__file__).with_name("replay.json")      # the second is written by research/s121_results.py
 HEADERS = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
@@ -103,7 +103,12 @@ def summary(trades: list[dict]) -> dict:
     """Results of closed trades, in total and by engine."""
     def one(q):
         p = np.array([t["pnl"] for t in q]); r = np.array([t["pnl"] / (100 * t["contracts"] * t["maxloss"]) for t in q]); w, l = r[p > 0], r[p <= 0]; return {"n": len(q)} | ({"pnl": p.sum(), "win": (p > 0).mean(), "avg": r.mean(), "avg_win": w.mean() if len(w) else None, "avg_loss": l.mean() if len(l) else None, "best": p.max(), "worst": p.min()} if len(q) else {})
-    return one(trades) | {k: one([t for t in trades if t["engine"] == k]) for k in ("calls", "spreads")}
+    return one(trades) | {k: one([t for t in trades if t["engine"] == k]) for k in ENGINES}
+
+
+def dress(trades: list[dict]) -> list[dict]:
+    """Closed trades with their name and how long they were held, newest first."""
+    return [t | {"held": sessions_since(date.fromisoformat(t["opened"]), date.fromisoformat(t["closed"])), "title": title(t)} for t in reversed(trades)]
 
 
 def create_app(service: Service, port: int, every: float = 5.0) -> FastAPI:
@@ -173,14 +178,20 @@ def create_app(service: Service, port: int, every: float = 5.0) -> FastAPI:
 
     @app.get("/api/trades")
     def trades():
-        a = service.account; closed = service.j.trades(a, "closed")
-        for t in closed: t["held"] = sessions_since(date.fromisoformat(t["opened"]), date.fromisoformat(t["closed"])); t["title"] = title(t)
-        return JSONResponse(plain({"closed": closed[::-1], "summary": summary(closed), "equity": service.j.equity(a), "start": float(service.j.get("start")) if a == "builtin" else None, "account": a}))
+        a = service.account; closed = service.j.trades(a, "closed"); return JSONResponse(plain({"closed": dress(closed), "summary": summary(closed), "equity": service.j.equity(a), "start": float(service.j.get("start")) if a == "builtin" else None, "account": a}))
+
+    @app.get("/api/rival")
+    def rival():
+        """The challenger: what it holds and would do now, the race against the main account, the big funds and the bond market."""
+        p = service.rival(); closed = service.j.trades(SECOND, "closed")
+        for e in p["entries"]:
+            if o := e.get("ticket", {}).get("odds"): e["ticket"]["odds"] = {k: v for k, v in o.items() if k not in ("paths", "grid")}
+        return JSONResponse(plain(p | {"closed": dress(closed), "summary": summary(closed)}))
 
     @app.get("/api/trades.csv")
-    def trades_csv():
+    def trades_csv(who: str = "main"):
         f = io.StringIO(); w = csv.writer(f); w.writerow(["id", "etf", "engine", "score", "opened", "closed", "contracts", "legs", "entry (per share)", "exit (per share)", "max loss $", "profit $", "reason"])
-        for t in service.j.trades(service.account, "open", "closed"): w.writerow([t["id"], t["sym"], t["engine"], round(t["score"], 3), t["opened"], t["closed"] or "", t["contracts"], " / ".join(f"{'+' if g['side'] > 0 else '-'}{g['qty']} {g['symbol']}" for g in t["legs"]), round(t["entry"], 4), "" if t["exit"] is None else round(t["exit"], 4), round(100 * t["contracts"] * t["maxloss"], 2), t["pnl"] if t["pnl"] is not None else "", t["reason"] or ""])
+        for t in service.j.trades(SECOND if who == SECOND else service.account, "open", "closed"): w.writerow([t["id"], t["sym"], t["engine"], "" if t["score"] is None else round(t["score"], 3), t["opened"], t["closed"] or "", t["contracts"], " / ".join(f"{'+' if g['side'] > 0 else '-'}{g['qty']} {g['symbol']}" for g in t["legs"]), round(t["entry"], 4), "" if t["exit"] is None else round(t["exit"], 4), round(100 * t["contracts"] * t["maxloss"], 2), t["pnl"] if t["pnl"] is not None else "", t["reason"] or ""])
         return Response(f.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=trades.csv"})
 
     @app.get("/api/settings")

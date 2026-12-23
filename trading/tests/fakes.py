@@ -21,14 +21,14 @@ class Market:
         for x in .0008 + .008 * (-1.) ** np.arange(299): self.px.append(self.px[-1] * (1 + x))
         d = START
         for x in path: d = clock.add_sessions(d, 1); self.days.append(d); self.px.append(self.px[-1] * (1 + x))
-        self.iv, self.half, self.vix = iv, half, vix; self.listed = [START + timedelta(n) for n in range(1, 130) if (START + timedelta(n)).weekday() == 4]; self.now = datetime(START.year, START.month, START.day, 15, 46, tzinfo=clock.ET); self.fail = None; self.asked = 0; self.off = set()       # off: ETFs whose quotes are switched off
+        self.iv, self.half, self.vix = iv, half, vix; self.listed = [START + timedelta(n) for n in range(1, 130) if (START + timedelta(n)).weekday() == 4]; self.now = datetime(START.year, START.month, START.day, 15, 46, tzinfo=clock.ET); self.fail = None; self.asked = 0; self.off = set(); self.chained = []       # off: ETFs whose quotes are switched off; chained: every ETF whose options were asked for
 
     def go(self, d: date, hour=15, minute=46): self.now = datetime(d.year, d.month, d.day, hour, minute, tzinfo=clock.ET); return self
     def spot(self, d): return self.px[self.days.index(d)]
     def history(self, path, done): return self.table(done)
 
     def table(self, day):
-        n = self.days.index(day) + 1; i = pd.DatetimeIndex(self.days[:n]); f = lambda s, c: pd.DataFrame({"sym": s, "date": i, "open": c, "high": c, "low": c, "close": c}); p = np.array(self.px[:n]); return pd.concat([f("SPY", p), f("QQQ", p), f("SPX", 10 * p), f("NDX", 40 * p), f("VIX", self.vix), f("RATE", 4.)], ignore_index=True)
+        n = self.days.index(day) + 1; i = pd.DatetimeIndex(self.days[:n]); f = lambda s, c: pd.DataFrame({"sym": s, "date": i, "open": c, "high": c, "low": c, "close": c}); p = np.array(self.px[:n]); return pd.concat([f("SPY", p), f("QQQ", p), f("TLT", p), f("SPX", 10 * p), f("NDX", 40 * p), f("VIX", self.vix), f("RATE", 4.)], ignore_index=True)
 
     def latest(self, session, since):
         self.asked += 1
@@ -39,7 +39,7 @@ class Market:
         S = self.spot(d); T = max((e - d).days, .3) / 365; m = price_one(S, k, T, .04, 0., self.iv * (1 - .12 * np.log(k / S) / (self.iv * np.sqrt(T))), cp); m = max(m, cp * (S - k), .005); return max(round(m - self.half, 2), 0.), round(m + self.half, 2)      # American options never trade below intrinsic value
 
     def chain(self, sym, session, choose) -> Chain:
-        S = self.spot(session); rows = []; listed = [e for e in self.listed if e >= session]
+        S = self.spot(session); self.chained.append(sym); rows = []; listed = [e for e in self.listed if e >= session]
         for e in sorted(set(choose(listed))):
             w = max(4 * self.iv * np.sqrt((e - session).days / 365), .08)
             for k in np.arange(np.floor(S * (1 - w)), S * (1 + w) + 1):
@@ -48,15 +48,16 @@ class Market:
 
 
 class Scores:
-    """A filter that says what it is told: one score per ETF, or {date: {ETF: score}}."""
+    """A filter that says what it is told: one score per ETF, or {date: {ETF: score}}; `flow` is what the mixed funds have to do."""
 
-    def __init__(self, say): self.say, self.raw, self.years, self.newest = say, None, {2026: None}, START
+    def __init__(self, say, flow=None): self.say, self.flow, self.raw, self.years, self.newest = say, flow, None, {2026: None}, START
     def load(self, source, session, done): self.raw = True
-    def see(self, prices): return Told(prices, self.say.get(prices.session, self.say.get("then")) if any(isinstance(k, date) for k in self.say) else self.say)
+    def see(self, prices): return Told(prices, self.say.get(prices.session, self.say.get("then")) if any(isinstance(k, date) for k in self.say) else self.say, self.flow)
 
 
 class Told:
-    def __init__(self, prices, say): self.session, self.asof, self.p, self.say = prices.session, prices.asof, prices, say
+    around = None
+    def __init__(self, prices, say, flow=None): self.session, self.asof, self.p, self.say, self.flow = prices.session, prices.asof, prices, say, flow
     def score(self, s): return self.say[s]
     def closes(self, s): return self.p.table[self.p.table.sym == s].set_index("date").close
     def view(self, s): return {"sym": s, "score": self.say[s]}

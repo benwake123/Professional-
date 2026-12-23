@@ -10,14 +10,14 @@ from optedge.app.server import plain
 from optedge.live import clock, desk, quotes
 from optedge.live.quotes import QuoteError
 from optedge.live.service import ActionError, Service
-from optedge.rules import CALLS, LEVELS, SPREADS
+from optedge.rules import CALLS, LEVELS, RIVAL, SPREADS
 from tests.fakes import START, FakeAlpaca, Market, Scores
 
 LOW, HIGH = {"SPY": .30, "QQQ": .20}, {"SPY": .70, "QQQ": .55}
 
 
-def service(tmp_path, m, say=LOW, broker=None, auto=False):
-    s = Service(tmp_path, source=m, make_broker=lambda k, x: broker, now=lambda: m.now, waits=(0, 0, 0), brain=Scores(say)); s.j.set("auto", auto)
+def service(tmp_path, m, say=LOW, broker=None, auto=False, flow=None):
+    s = Service(tmp_path, source=m, make_broker=lambda k, x: broker, now=lambda: m.now, waits=(0, 0, 0), brain=Scores(say, flow)); s.j.set("auto", auto)
     if broker: s.connect("K", "S")
     return s
 
@@ -177,6 +177,66 @@ def test_many_threads_at_once_do_not_crash(tmp_path):
     s = service(tmp_path, Market())
     with ThreadPoolExecutor(12) as ex: got = list(ex.map(lambda i: s.plan(force=i % 5 == 0)["entries"][0]["action"], range(40)))
     assert set(got) == {"ENTER"}
+
+
+# ---------------------------------------------------------------- the challenger
+
+def both(s): return s.auto_tick(), s.rival_tick()
+
+
+def test_the_challenger_decides_after_the_main_account_with_its_own_money(tmp_path):
+    m = Market(path=[.001] * 3); s = service(tmp_path, m, auto=True); assert not s.rival_tick() and not s.j.trades("rival") and s.auto_tick() and s.rival_tick() and not s.rival_tick(); a, b = s.j.trades("builtin", "open"), s.j.trades("rival", "open"); assert [t["sym"] for t in b] == ["SPY", "QQQ"] and [(t["legs"], t["contracts"]) for t in a] == [(t["legs"], t["contracts"]) for t in b] and s.j.get("rival_start") == 100_000
+    assert [x["kind"] for x in s.feed.items].count("entered") == 2 and s.rival()["equity"] == pytest.approx(s.plan()["equity"]) and desk.used(b)[0] == 0 and s.j.notes(1)[0]["text"].startswith("Challenger: opened")
+    with pytest.raises(ActionError): s.exit(b[0]["id"])                                  # it keeps a record, so nobody can interfere
+
+
+def test_the_needs_of_the_funds_set_its_size_and_the_score_does_not(tmp_path):
+    n = {}
+    for h in (None, .3, .9): k = entry(service(tmp_path / str(h), Market(), {"SPY": .85, "QQQ": .1}, flow=h and {"hunger": h, "lead": None}).rival())["ticket"]; n[h] = k["contracts"]; one = k["one"]
+    assert n == {None: int(1050 / one), .3: int(1050 / one), .9: int(2100 / one)} and entry(service(tmp_path / "x", Market(), {"SPY": .85, "QQQ": .1}, flow={"hunger": .9}).plan())["ticket"]["contracts"] == int(2250 / one)      # the main account does not listen to the funds
+
+
+def test_a_month_of_bond_trades(tmp_path):
+    """June 2026: the call is bought on the 25th and sold on the 30th, the put is bought on the 30th and sold on July 8 (the 3rd is a holiday)."""
+    m = Market(path=[.0005] * 27); s = service(tmp_path, m, auto=True, flow={"hunger": .5, "lead": 1.5}); d = START
+    while d <= date(2026, 7, 8): m.go(d); both(s); d = clock.add_sessions(d, 1)
+    call, put = [t for t in s.j.trades("rival") if t["sym"] == "TLT"]; assert (call["engine"], call["opened"], call["closed"], call["why"]) == ("bondcalls", "2026-06-25", "2026-06-30", "time") and "month ends today" in call["reason"] and (put["engine"], put["opened"], put["closed"]) == ("bondputs", "2026-06-30", "2026-07-08") and abs(call["legs"][0]["delta"] - .65) < .05 and abs(put["legs"][0]["delta"] + .65) < .05
+    assert 100 * call["contracts"] * call["maxloss"] <= .06 * 1.6e5 and not [t for t in s.j.trades("builtin") if t["sym"] == "TLT"] and call["score"] is None and {x for x in m.chained[-6:]} >= {"TLT"}
+
+
+def test_no_bond_put_when_bonds_were_ahead_and_no_bond_quotes_on_other_days(tmp_path):
+    m = Market(path=[0.] * 25); s = service(tmp_path, m, flow={"hunger": .5, "lead": -2.}); s.rival(); assert "TLT" not in m.chained; e = entry(s.rival(), "TLT"); assert e["action"] == "NONE" and "Thursday, Jun 25" in e["reason"]; m.go(date(2026, 6, 30)); e = entry(s.rival(), "TLT"); assert e["action"] == "NONE" and "2.0 points behind" in e["reason"]
+
+
+def test_trouble_with_the_challenger_never_reaches_the_main_account(tmp_path, monkeypatch):
+    m = Market(path=[.03]); s = service(tmp_path, m, HIGH, auto=True); real = desk.plan
+    def plan(*a, rules=None, **k):
+        if rules is RIVAL: raise ZeroDivisionError("oh")
+        return real(*a, **k)
+    monkeypatch.setattr(desk, "plan", plan); s.beat(); s.beat(); assert len(s.j.trades("builtin", "open")) == 2 and s.feed.newest("plan") and [x["text"] for x in s.j.notes()].count("Challenger: ZeroDivisionError: oh") == 1; s._rest = 0; s.beat(); assert [x["text"] for x in s.j.notes()].count("Challenger: ZeroDivisionError: oh") == 1
+    monkeypatch.setattr(desk, "plan", real); s._rest = 0; s.beat(); assert len(s.j.trades("rival", "open")) == 2
+
+
+def test_missing_bond_quotes_make_only_the_challenger_wait(tmp_path):
+    m = Market(path=[0.] * 20); s = service(tmp_path, m, auto=True, flow={"hunger": .5, "lead": 1.}); m.go(date(2026, 6, 25)); m.off = {"TLT"}; assert s.auto_tick() and not s.rival_tick() and {t["sym"] for t in s.j.trades("rival")} == {"SPY", "QQQ"} and not s.plan()["asleep"]; m.off = set(); s._rest = 0; s._chains = None; assert s.rival_tick() and {t["sym"] for t in s.j.trades("rival")} == {"SPY", "QQQ", "TLT"}
+
+
+def test_the_race_starts_even_and_survives_a_change_of_account(tmp_path):
+    m = Market(path=[.001, -.03, .001]); b = FakeAlpaca(m, equity=50_000.); s = service(tmp_path, m, auto=True, broker=b); s.update(account="builtin"); both(s); m.go(day(1)); s.look(); r = s.rival()["race"]; assert r["days"] == ["2026-05-29", "2026-06-01", "2026-06-02"] and r["n"] == 2 and r["main"][0] == r["rival"][0] == 1. and r["main"][-1] == pytest.approx(s.plan()["equity"] / 1e5) and r["rival"][-1] == pytest.approx(r["main"][-1], abs=1e-6) and r["winner"] is None and r["ends"] > "2027-05-01"
+    m.go(day(2)); s.look(); now = s.rival()["race"]["now"]["main"]; assert now < .99; s.update(account="alpaca"); s.look(); assert s.rival()["race"]["now"]["main"] == pytest.approx(now); b.eq = 55_000.; s.look(); assert s.rival()["race"]["now"]["main"] == pytest.approx(1.1 * now) and s.rival()["race"]["now"]["rival"] < .99
+
+
+def test_after_250_days_the_better_one_for_its_risk_wins(tmp_path):
+    s = service(tmp_path, Market()); s.rival(); r = np.random.default_rng(2).normal(0, .01, 250); D = [day(-250 + i).isoformat() for i in range(250)]
+    for i, d in enumerate(D): s.j.save_equity("race", d, float(np.prod(1 + r[: i + 1] + .0005))); s.j.save_equity("rival", d, float(1e5 * np.prod(1 + r[: i + 1] + .001)))
+    x = s.race(1e5, START.isoformat()); assert x["n"] == 251 and len(x["main"]) == len(x["days"]) == 252 and x["winner"] == "rival" and x["sharpe"]["rival"] > x["sharpe"]["main"] > 0
+
+
+def test_starting_over_restarts_the_race_and_an_old_journal_just_joins_it(tmp_path):
+    m = Market(path=[.001]); s = service(tmp_path, m, auto=True); both(s); s.reset_builtin(30_000); assert not s.j.trades("rival") and s.j.get("race") is None and s.rival()["start"] == 30_000 and s.j.get("race")["base"] == 30_000
+    s = service(tmp_path / "old", m, auto=True); s.auto_tick(); n = len(s.j.trades("builtin", "open"))
+    for k in ("race", "rival_start"): s.j.set(k, None)                                   # what a journal looks like that was written before there was a challenger
+    m.go(day(1)); s2 = Service(tmp_path / "old", source=m, now=lambda: m.now, brain=Scores(LOW)); p = s2.plan(); assert len(p["exits"]) == n and s2.j.get("rival_start") == pytest.approx(p["equity"]) and s2.rival()["race"]["now"] == {"main": 1., "rival": 1.}
 
 
 # ---------------------------------------------------------------- Alpaca
