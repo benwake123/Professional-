@@ -1,21 +1,26 @@
-"""One object behind both the dashboard and the command line: gets quotes, makes the plan, records and sends trades."""
+"""The system running by itself: looks at the market, decides once a day, trades, and tells the dashboard what it is doing."""
 from __future__ import annotations
 
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 from .. import config
-from ..strategy import SYMS
-from . import clock, quotes, signals
+from ..filter.brain import Brain
+from ..filter.gate import KINDS, NAMES
+from ..rules import CALLS, LEVELS, SPREADS, SYMS
+from . import clock, desk, quotes
 from .broker import AlpacaPaper, BrokerError, load_keys, save_keys, work
-from .engine import Engine
+from .feed import Feed
 from .journal import Journal, now as stamp
 from .quotes import QuoteError
 
-RISK_MIN, RISK_MAX = .005, .10
+KEEP = ("name", "legs", "units", "expiry", "days", "last_day", "sessions", "target", "stop", "mid", "worst", "spot", "limit")      # what a trade remembers of its ticket
 
 
 class ActionError(RuntimeError):
@@ -23,129 +28,163 @@ class ActionError(RuntimeError):
 
 
 class Service:
-    def __init__(self, root: Path = config.ROOT, source=quotes, make_broker=AlpacaPaper, now=lambda: datetime.now(clock.ET), waits=(45, 45, 60)):
-        self.j = Journal(Path(root) / "state" / "optedge.db"); self.keyfile = Path(root) / "secrets" / "alpaca.json"; self.source, self.make_broker, self.now, self.waits = source, make_broker, now, waits
-        self.lock = threading.RLock(); self.sending = threading.Lock(); self._data = None; self._engine = None; self._auto_retry = 0.0
+    def __init__(self, root: Path = config.HOME, source=quotes, make_broker=AlpacaPaper, now=lambda: datetime.now(clock.ET), waits=(45, 45, 60), brain=None):
+        self.root = Path(root); self.j = Journal(self.root / "state" / "journal.db"); self.keyfile = self.root / "secrets" / "alpaca.json"; self.brain = brain or Brain(self.root / "state" / "history.parquet"); self.source, self.make_broker, self.now, self.waits = source, make_broker, now, waits; self.feed = Feed()
+        self.lock = threading.RLock(); self.sending = threading.Lock(); self._mind = self._chains = None; self._retry = 0.; self._looked = -1e9; self._hurry = 1.; self._told = None
 
     # ------------------------------------------------------------ pieces
 
     @property
-    def engine(self) -> Engine:
-        if self._engine is None:
-            self._engine = Engine()
-        return self._engine
+    def account(self) -> str: return self.j.get("account")
 
     @property
-    def account(self) -> str:
-        return self.j.get("account")
+    def level(self): return LEVELS[self.j.get("level")]
 
     def broker(self):
         k = load_keys(self.keyfile)
-        if not k:
-            raise BrokerError("No Alpaca paper account is connected.")
+        if not k: raise BrokerError("No Alpaca paper account is connected.")
         return self.make_broker(*k)
 
-    def status(self) -> dict:
-        return clock.status(self.now())
+    def status(self) -> dict: return clock.status(self.now())
 
-    # ------------------------------------------------------------ data and plan
+    def rate(self) -> float: return float(np.log1p(self.mind().closes("RATE").iloc[-1] / 100))
 
-    def data(self, force: bool = False):
-        """(daily, chains), cached for a minute while the market is open and for ten minutes when it is closed."""
-        st = self.status(); held = {(t["sym"], date.fromisoformat(g["expiry"])) for t in self.j.trades(self.account, "open", "closing") for g in t["legs"]}; key = (st["session"], st["phase"] == "closed", frozenset(held))
+    # ------------------------------------------------------------ data
+
+    def mind(self, force: bool = False):
+        """The filter's view of the newest prices, at most a minute old while the market is open."""
+        st = self.status(); key = (st["session"], st["phase"] == "closed")
         with self.lock:
-            if self._data and not force and self._data[0] == key and time.monotonic() - self._data[1] < (600 if st["phase"] == "closed" else 60):
-                return self._data[2]
-            with ThreadPoolExecutor(3) as ex:
-                d = ex.submit(self.source.daily, st["session"]); c = {s: ex.submit(self.source.yahoo_chain, s, st["session"], {e for y, e in held if y == s}) for s in SYMS}; daily = d.result(); chains = {}
-                for s, f in c.items():
-                    try:
-                        chains[s] = f.result()
-                    except QuoteError as e:
-                        daily.warnings.append(f"{s} options: {e}")
-            self._data = (key, time.monotonic(), (daily, chains)); return daily, chains
+            if self._mind and not force and self._mind[0] == key and time.monotonic() - self._mind[1] < (900 if key[1] else 50): return self._mind[2]
+            if self.brain.raw is None: self.feed.emit("stage", stage="history", text="Loading 40 years of prices")
+            end = datetime.combine(st["session"], clock.close_time(st["session"]), clock.ET); self.brain.load(self.source, st["session"], st["session"] if st["now"] - end > timedelta(hours=1) else clock.add_sessions(st["session"], -1))
+            if not self.brain.years: self.feed.emit("stage", stage="train", text="Training five models on every year since 1990")
+            m = self.brain.see(self.source.latest(st["session"], self.brain.newest)); self._mind = (key, time.monotonic(), m); return m
+
+    def warnings(self) -> list[str]: return list(getattr(self, "_warn", []))
+
+    def _held(self) -> dict[str, set[date]]:
+        out = {s: set() for s in SYMS}
+        for t in self.j.trades(self.account, "open", "closing"): out[t["sym"]].add(date.fromisoformat(t["expiry"]))
+        return out
+
+    def chains(self, force: bool = False) -> dict:
+        """Option quotes for the contracts that could be traded and those that are held."""
+        st = self.status(); held = self._held(); key = (st["session"], st["phase"] == "closed", tuple(sorted((s, *map(str, sorted(e))) for s, e in held.items())))
+        with self.lock:
+            if self._chains and not force and self._chains[0] == key and time.monotonic() - self._chains[1] < (1800 if key[1] else 170 if all(c.live for c in self._chains[2].values()) else 45): return self._chains[2]
+            self.feed.emit("stage", stage="quotes", text="Reading option quotes"); choose = lambda s: lambda listed: [e for g in (CALLS, SPREADS) if (e := desk.pick_expiry(listed, st["session"], g))] + [e for e in held[s] if e in listed]; out, self._warn = {}, []
+            with ThreadPoolExecutor(2) as ex:
+                got = {s: ex.submit(self.source.chain, s, st["session"], choose(s)) for s in SYMS}
+                for s, f in got.items():
+                    file = self.root / "state" / f"quotes_{s}.parquet"; c = None
+                    try: c = f.result()
+                    except QuoteError as e: self._warn.append(f"{s} options: {e}")
+                    if c and c.live: quotes.keep(c, file)
+                    elif key[1] and (old := quotes.kept(s, st["session"], file, held[s])): c = old       # after hours the closing quotes are the right ones
+                    if c: out[s] = c
+            self._chains = (key, time.monotonic(), out); return out
 
     def equity(self, chains) -> float:
         """Built-in account: starting balance plus every closed and open result. Alpaca: what Alpaca says."""
-        if self.account == "alpaca":
-            return self.broker().account()["equity"]
+        if self.account == "alpaca": return self.broker().account()["equity"]
         total = float(self.j.get("start"))
         for t in self.j.trades("builtin", "open", "closed"):
-            if t["status"] == "closed":
-                total += t["pnl"]
-            elif t["sym"] in chains and (v := signals.mark(t, chains[t["sym"]])):
-                total += 100 * t["contracts"] * (t["entry"] + v["sell"])
+            if t["status"] == "closed": total += t["pnl"]; continue
+            v = desk.mark(t, chains[t["sym"]], self.rate()) if t["sym"] in chains else None; total += 100 * t["contracts"] * (t["entry"] + v["sell"]) if v else (t.get("trail") or [[0, 0, 0.]])[-1][2]
         return total
+
+    # ------------------------------------------------------------ the plan
 
     def plan(self, force: bool = False) -> dict:
         with self.lock:                              # numba's parallel code aborts the process if two threads enter it together
             return self._plan(force)
 
     def _plan(self, force: bool) -> dict:
-        st = self.status(); daily, chains = self.data(force)
-        if self.account == "alpaca":
-            self._reconcile(chains)
-        eq = self.equity(chains); live = self.j.trades(self.account, "open", "closing"); busy = self.j.trades(self.account, "opening"); peak = max([eq, *(e["v"] for e in self.j.equity(self.account))] + ([float(self.j.get("start"))] if self.account == "builtin" else [])); braking = bool(self.j.get("brake")) and eq < (1 - signals.BRAKE_AT) * peak; p = signals.plan(daily, chains, self.engine, live + busy, eq, float(self.j.get("risk")), st["phase"] == "closed", signals.BRAKE_SIZE if braking else 1.0)
-        p["exits"] = [e for e in p["exits"] if e["trade"]["status"] != "opening"]
-        for e in p["entries"]:
-            if any(t["sym"] == e["sym"] for t in busy):
-                e |= {"action": "SENDING", "reason": "The order is being worked at Alpaca right now."}; e.pop("ticket", None)
-        p |= {"phase": st["phase"], "next_decision": st["next_decision"].isoformat(), "early_close": st["early_close"], "account": self.account, "auto": bool(self.j.get("auto")), "peak": peak, "braking": braking}
-        if braking: p["warnings"].append(f"Crash brake: the account is {1 - eq / peak:.0%} below its best value, so new trades are half their usual size.")
+        st = self.status(); m = self.mind(force); self._settle(m, st); C = self.chains(force); r = self.rate()
+        if self.account == "alpaca": self._reconcile(C, r)
+        eq = self.equity(C); p = desk.plan(m, C, self.j.trades(self.account, "open", "closing"), eq, self.level, r, self.warnings(), int(self.j.get("min_hold")), self.j.trades(self.account, "opening"))
+        for x in p["exits"]:
+            t = x["trade"]
+            if x["value"] is None: continue
+            row = [p["session"], round(x["share"], 4), round(x["pnl"], 2)]; trail = [q for q in t.get("trail", []) if q[0] != p["session"]] + [row]
+            if trail != t.get("trail"): self.j.update_trade(t["id"], trail=trail); t["trail"] = trail
+            o = desk.outlook(t, x["value"], C[t["sym"]], r, m.session, m); x["odds"] = o and {k: v for k, v in o.items() if k not in ("paths", "grid", "fan")}
+        past = [e["v"] for e in self.j.equity(self.account)]; p |= {"phase": st["phase"], "next_decision": st["next_decision"].isoformat(), "early_close": st["early_close"], "account": self.account, "auto": bool(self.j.get("auto")), "decided": self.j.get("auto_done"), "peak": max([eq, *past] + ([float(self.j.get("start"))] if self.account == "builtin" else []))}
         if st["phase"] in ("decide", "closed"):
             self.j.save_equity(self.account, p["session"], round(eq, 2))
             for e in p["entries"]:
-                self.j.save_signal(p["session"], e["sym"], e["state"], e["action"], {k: e["ticket"][k] for k in ("id", "mid", "worst", "maxloss", "entry", "contracts", "p_profit", "expected")} if "ticket" in e else {})
+                if e["action"] not in ("DONE", "SENDING"): k = e.get("ticket"); self.j.save_signal(p["session"], e["sym"], e["engine"], e["score"], e["action"], {"id": k["id"], "contracts": k["contracts"], "worst": k["worst"]} if k else {})
         return p
 
-    def history(self) -> dict:
-        daily, _ = self.data(); return {s: signals.history(daily, s) for s in SYMS}
+    def look(self, force: bool = False) -> dict:
+        """Look at the market and tell everyone who is watching."""
+        m = self.mind(force); self.feed.emit("mind", session=m.session.isoformat(), asof=m.asof.isoformat(), etf={s: self._view(m, s) for s in SYMS}); p = self.plan(); self.feed.emit("plan", plan=p); self._looked = time.monotonic(); return p
+
+    def _view(self, m, s):
+        with self.lock: return m.view(s)
+
+    def history(self) -> dict: m = self.mind(); return {s: m.past(s) for s in SYMS}
+
+    def outlook(self, tid: int) -> dict:
+        """The full picture of one open trade from here on: odds, surface and look-alike paths."""
+        with self.lock:
+            t = self.j.trade(tid); C = self.chains()
+            if not t or t["status"] not in ("open", "closing") or t["sym"] not in C: raise ActionError("This trade is not open.")
+            v = desk.mark(t, C[t["sym"]], self.rate()); o = v and desk.outlook(t, v, C[t["sym"]], self.rate(), self.mind().session, self.mind())
+            if not o: raise ActionError("There is no live picture of this trade right now.")
+            return {"trade": t, "odds": o}
+
+    def replay(self, year: int) -> dict:
+        """One past year, day by day, as the filter saw it."""
+        m = self.mind()
+        with self.lock:
+            if year not in self.brain.years or not np.isfinite(m.rows["SPY"].score[m.rows["SPY"].date.dt.year == year]).any(): raise ActionError("There is no replay for that year.")
+            q = m.rows["SPY"]; return {"year": year, "days": [d.strftime("%Y-%m-%d") for d in q.date[q.date.dt.year == year]], "models": [NAMES[k] for k in KINDS], "etf": {s: m.replay(s, self.brain.years[year]) for s in SYMS}}
 
     # ------------------------------------------------------------ opening and closing trades
 
     def _ticket(self, ticket_id: str) -> dict:
         for e in self.plan()["entries"]:
-            if e.get("ticket", {}).get("id") == ticket_id:
-                return e["ticket"]
+            if e.get("ticket", {}).get("id") == ticket_id: return e["ticket"]
         raise ActionError("Prices moved and this trade changed. Look at the updated card and try again.")
 
-    def _record(self, k: dict, contracts: int, net: float, status: str) -> int:
-        st = self.status(); c = signals.costs(k["legs"], net); m = {x: k[x] for x in ("name", "legs", "size", "expiry", "p_profit", "expected", "curve", "mid", "worst", "sd63")}; close0 = self._data[2][0].close[k["sym"]].iloc[-1]
-        return self.j.add_trade(account=self.account, sym=k["sym"], state=k["state"], struct=k["struct"], status=status, opened=st["session"].isoformat(), contracts=contracts, entry=c["entry"], maxloss=c["maxloss"], net=net, maxgain=c["maxgain"], spot0=float(close0), vix0=k["vix"], **m)
+    def _record(self, k: dict, n: int, net: float, status: str) -> int:
+        c = desk.costs(k["legs"], net); odds = {x: k["odds"][x] for x in ("p_target", "p_stop", "p_time", "p_win", "expected", "held", "days", "since")} if "odds" in k else None; return self.j.add_trade(account=self.account, sym=k["sym"], engine=k["engine"], score=k["score"], status=status, opened=self.status()["session"].isoformat(), contracts=n, **c, net=net, odds=odds, **{x: k[x] for x in KEEP})
 
-    def enter(self, ticket_id: str, contracts: int | None = None, price: float | None = None, wait: bool = False) -> int:
+    def enter(self, ticket_id: str, n: int | None = None, price: float | None = None, wait: bool = False) -> int:
         """Open the suggested trade. `price` is the net debit you actually got (built-in account only); default = worst quoted price."""
         with self.lock:
-            k = self._ticket(ticket_id); n = int(contracts or k["contracts"])
-            if not 1 <= n <= 10_000:
-                raise ActionError("The number of contracts must be at least 1.")
+            k = self._ticket(ticket_id); n = int(n or k["contracts"])
+            if not 1 <= n <= 10_000: raise ActionError("The number of contracts must be at least 1.")
+            self.feed.emit("sending", ticket=k | {"contracts": n}, account=self.account)
             if self.account == "builtin":
                 net = k["worst"] if price is None else float(price)
-                if abs(net - k["mid"]) > max(.5 * abs(k["maxloss"]), .5):
-                    raise ActionError(f"That is far from the current market: you entered {signals.price_text(net)} per share, and the market says {signals.price_text(k['mid'])}. Check the price and whether you paid or received it.")
-                tid = self._record(k, n, net, "open"); self.j.note(f"Opened {n} × {k['sym']} {k['name'].lower()} ({signals.price_text(net)} per share)."); return tid
-            self._need_open_market(); b = self.broker(); a = b.account()
+                if abs(net - k["mid"]) > max(.5 * abs(k["mid"]), .25): raise ActionError(f"That is far from the current market: you entered {desk.price_text(net)} per share, and the market says {desk.price_text(k['mid'])}. Check the price and whether you paid or received it.")
+                tid = self._record(k, n, net, "open"); self._opened(tid, k); return tid
+            self._need_open_market(); a = self.broker().account(); need = 3 if len(k["legs"]) > 1 else 2
             if a["blocked"]: raise ActionError("Alpaca has blocked trading on this account.")
-            if a["level"] < 3: raise ActionError(f"This paper account has options level {a['level']}. These trades need level 3 (spreads); change it on alpaca.markets under account settings.")
+            if a["level"] < need: raise ActionError(f"This paper account has options level {a['level']}. This trade needs level {need}; change it on alpaca.markets under account settings.")
             tid = self._record(k, n, k["mid"], "opening")
-        return self._run(self._send_open, tid, wait)
+        return self._run(lambda i: self._send_open(i, k), tid, wait)
 
-    def exit(self, tid: int, price: float | None = None, wait: bool = False, reason: str | None = None) -> int:
+    def _opened(self, tid: int, k: dict | None) -> None:
+        t = self.j.trade(tid); self.j.note(f"Opened {t['contracts']} × {desk.title(t)} ({desk.price_text(t['net'])} per share)."); self.feed.emit("entered", trade=t, ticket=k and k | {"contracts": t["contracts"]})
+
+    def exit(self, tid: int, price: float | None = None, wait: bool = False, reason: str | None = None, why: str = "you") -> int:
         """Close a trade. `price` is the net amount per share you received (negative if you had to pay)."""
         with self.lock:
             t = self.j.trade(tid)
-            if not t or t["status"] != "open" or t["account"] != self.account:
-                raise ActionError("This trade is not open.")
+            if not t or t["status"] != "open" or t["account"] != self.account: raise ActionError("This trade is not open.")
             if self.account == "builtin":
-                _, chains = self.data()
+                C = self.chains()
                 if price is None:
-                    v = signals.mark(t, chains[t["sym"]]) if t["sym"] in chains else None
-                    if v is None: raise ActionError("There is no quote for one of the legs right now. Type the price you got instead.")
+                    v = desk.mark(t, C[t["sym"]], self.rate()) if t["sym"] in C and C[t["sym"]].live else None
+                    if v is None: raise ActionError("There is no live quote for this trade right now. Close it while the market is open, or type the price you got.")
                     value = v["sell"]
-                else:
-                    value = float(price) - signals.FEE * sum(g["qty"] for g in t["legs"])
-                self._close(t, value, reason or "Closed by you"); return tid
-            self._need_open_market(); self.j.update_trade(tid, status="closing", reason=reason or "Closed by you")
+                else: value = float(price) - desk.FEE * sum(g["qty"] for g in t["legs"])
+                self._close(t, value, reason or "Closed by you", why); return tid
+            self._need_open_market(); self.j.update_trade(tid, status="closing", reason=reason or "Closed by you", why=why)
         return self._run(self._send_close, tid, wait)
 
     def void(self, tid: int) -> None:
@@ -157,8 +196,16 @@ class Service:
     def _need_open_market(self):
         if self.status()["phase"] == "closed": raise ActionError("The market is closed, so Alpaca cannot fill this now. Come back at about 3:45 pm New York time.")
 
-    def _close(self, t: dict, value: float, reason: str) -> None:
-        pnl = round(100 * t["contracts"] * (t["entry"] + value), 2); st = self.status(); self.j.update_trade(t["id"], status="closed", closed=st["session"].isoformat(), closed_at=stamp(), exit=value, pnl=pnl, reason=reason); self.j.note(f"Closed {t['contracts']} × {t['sym']} {t['name'].lower()}: {'+' if pnl >= 0 else '−'}${abs(pnl):,.0f}. {reason}.")
+    def _close(self, t: dict, value: float, reason: str, why: str = "you", day: str | None = None) -> None:
+        pnl = round(100 * t["contracts"] * (t["entry"] + value), 2); share = (t["entry"] + value) / t["unit"]; day = day or self.status()["session"].isoformat(); trail = [q for q in t.get("trail", []) if q[0] < day] + [[day, round(share, 4), pnl]]
+        self.j.update_trade(t["id"], status="closed", closed=day, closed_at=stamp(), exit=value, pnl=pnl, reason=reason, why=why, share=share, trail=trail); self.j.note(f"Closed {t['contracts']} × {desk.title(t)}: {'+' if pnl >= 0 else '−'}${abs(pnl):,.0f}. {reason.rstrip('.')}."); self.feed.emit("closed", trade=self.j.trade(t["id"]))
+
+    def _settle(self, m, st: dict) -> None:
+        """Book trades whose options have expired, at the ETF's closing price on that day."""
+        for t in self.j.trades(self.account, "open"):
+            e = date.fromisoformat(t["expiry"])
+            if e > m.session or (e == m.session and st["phase"] != "closed"): continue
+            c = m.closes(t["sym"]); c = c[c.index <= pd.Timestamp(e)]; v = desk.settle(t, float(c.iloc[-1])); self._close(t, v, "Expired worthless, the whole credit is kept" if v == 0 and t["entry"] > 0 else "Expired", "expired" if v == 0 else "time", e.isoformat())
 
     # ------------------------------------------------------------ Alpaca orders (run in the background, one at a time)
 
@@ -167,33 +214,28 @@ class Service:
         else: threading.Thread(target=fn, args=(tid,), daemon=True).start()
         return tid
 
-    def _send_open(self, tid: int) -> None:
+    def _work(self, t: dict, closing: bool):
+        def on(oid): self.j.update_trade(t["id"], order=oid); self.feed.emit("order", id=t["id"], sym=t["sym"], closing=closing)
+        with self.sending: return work(self.broker(), t["legs"], t["contracts"], closing, f"oe{t['id']}{'c' if closing else 'o'}{int(time.time())}", [w * self._hurry for w in self.waits], on_order=on)
+
+    def _send_open(self, tid: int, k: dict | None = None) -> None:
         t = self.j.trade(tid)
-        with self.sending:
-            try:
-                f = work(self.broker(), t["legs"], t["contracts"], False, f"oe{tid}o{int(time.time())}", self.waits, on_order=lambda oid: self.j.update_trade(tid, order=oid))
-            except Exception as e:
-                self.j.update_trade(tid, status="void", reason=str(e)); self.j.note(f"{t['sym']} order failed: {e}", "error"); return
-        if f is None:
-            self.j.update_trade(tid, status="void", reason="Not filled"); self.j.note(f"{t['sym']} order was not filled, even at the worst quoted price. No trade.", "warning"); return
-        c = signals.costs(t["legs"], f.net_debit); self.j.update_trade(tid, status="open", contracts=f.contracts, entry=c["entry"], maxloss=c["maxloss"], maxgain=c["maxgain"], net=f.net_debit); self.j.note(f"Alpaca filled {f.contracts} × {t['sym']} {t['name'].lower()} ({signals.price_text(f.net_debit)} per share).")
+        try: f = self._work(t, False)
+        except Exception as e: self.j.update_trade(tid, status="void", reason=str(e)); self.j.note(f"{t['sym']} order failed: {e}", "error"); self.feed.emit("missed", sym=t["sym"], reason=str(e)); return
+        if f is None: self.j.update_trade(tid, status="void", reason="Not filled"); self.j.note(f"{t['sym']} order was not filled, even at the worst quoted price. No trade.", "warning"); self.feed.emit("missed", sym=t["sym"], reason="Not filled"); return
+        self.j.update_trade(tid, status="open", contracts=f.contracts, net=f.net_debit, **desk.costs(t["legs"], f.net_debit)); self._opened(tid, k)
 
     def _send_close(self, tid: int) -> None:
-        t = self.j.trade(tid); why = t["reason"]
-        with self.sending:
-            try:
-                f = work(self.broker(), t["legs"], t["contracts"], True, f"oe{tid}c{int(time.time())}", self.waits, on_order=lambda oid: self.j.update_trade(tid, order=oid))
-            except Exception as e:
-                self.j.update_trade(tid, status="open", reason=None); self.j.note(f"Could not close {t['sym']} trade #{tid}: {e}", "error"); return
-        if f is None:
-            self.j.update_trade(tid, status="open", reason=None); self.j.note(f"The order to close {t['sym']} trade #{tid} was not filled. Try again, or close it on alpaca.markets.", "error"); return
-        value = -f.net_debit - signals.FEE * sum(g["qty"] for g in t["legs"])
+        t = self.j.trade(tid); reason, why = t["reason"], t.get("why", "you")
+        try: f = self._work(t, True)
+        except Exception as e: self.j.update_trade(tid, status="open", reason=None); self.j.note(f"Could not close {t['sym']} trade #{tid}: {e}", "error"); return
+        if f is None: self.j.update_trade(tid, status="open", reason=None); self.j.note(f"The order to close {t['sym']} trade #{tid} was not filled. It will try again, or close it on alpaca.markets.", "error"); return
+        value = -f.net_debit - desk.FEE * sum(g["qty"] for g in t["legs"])
         if f.contracts < t["contracts"]:            # part of the trade is still open: book the closed part, keep the rest
-            rest = t["contracts"] - f.contracts; keep = {k: v for k, v in t.items() if k not in ("id", "status", "contracts", "order", "reason")}
-            self.j.add_trade(**keep, status="open", contracts=rest); self.j.update_trade(tid, contracts=f.contracts); t["contracts"] = f.contracts; self.j.note(f"Only {f.contracts} of the {t['sym']} contracts were closed; {rest} still open.", "warning")
-        self._close(t, value, why)
+            rest = t["contracts"] - f.contracts; keep = {k: v for k, v in t.items() if k not in ("id", "status", "contracts", "order", "reason", "why")}; self.j.add_trade(**keep, status="open", contracts=rest); self.j.update_trade(tid, contracts=f.contracts); t["contracts"] = f.contracts; self.j.note(f"Only {f.contracts} of the {t['sym']} contracts were closed; {rest} still open.", "warning")
+        self._close(t, value, reason, why)
 
-    def _reconcile(self, chains) -> None:
+    def _reconcile(self, chains, rate: float) -> None:
         """Notice trades that were closed directly at Alpaca, and orders that were cut off by a restart."""
         if self.sending.locked(): return
         b = self.broker()
@@ -202,66 +244,88 @@ class Service:
             if t.get("order"): b.cancel(t["order"])
             o = b.order(t["order"]) if t.get("order") else {"filled": 0}
             if t["status"] == "opening":
-                if o["filled"]: c = signals.costs(t["legs"], o["price"]); self.j.update_trade(t["id"], status="open", contracts=o["filled"], entry=c["entry"], maxloss=c["maxloss"], net=o["price"])
+                if o["filled"]: self.j.update_trade(t["id"], status="open", contracts=o["filled"], net=o["price"], **desk.costs(t["legs"], o["price"]))
                 else: self.j.update_trade(t["id"], status="void", reason="Interrupted before it was filled")
-            elif o["filled"] >= t["contracts"]: self._close(t, -o["price"] - signals.FEE * sum(g["qty"] for g in t["legs"]), t["reason"] or "Closed")
+            elif o["filled"] >= t["contracts"]: self._close(t, -o["price"] - desk.FEE * sum(g["qty"] for g in t["legs"]), t["reason"] or "Closed", t.get("why", "you"))
             else: self.j.update_trade(t["id"], status="open", reason=None)
         live = self.j.trades("alpaca", "open")
         if not live: return
-        have = {p["symbol"] for p in b._call("GET", "https://paper-api.alpaca.markets/v2/positions") or []}; shared = [g["symbol"] for t in live for g in t["legs"]]
+        have = b.held(); shared = [g["symbol"] for t in live for g in t["legs"]]
         for t in live:
             s = [g["symbol"] for g in t["legs"]]
-            if not have & set(s) and all(shared.count(x) == 1 for x in s):
-                v = signals.mark(t, chains[t["sym"]]) if t["sym"] in chains else None; self._close(t, v["sell"] if v else -t["entry"], "Closed outside this app" + ("" if v else ", result unknown"))
+            if not have & set(s) and all(shared.count(x) == 1 for x in s): v = desk.mark(t, chains[t["sym"]], rate) if t["sym"] in chains else None; self._close(t, v["sell"] if v else -t["entry"], "Closed outside this app" + ("" if v else ", result unknown"), "outside")
 
     # ------------------------------------------------------------ automation
 
-    def auto_tick(self) -> bool:
-        """Called every 20 seconds by the dashboard process. Trades once per session, 15 minutes before the close.
-        The built-in account can also catch up after the close, on closing quotes, which is how the backtest traded."""
-        if not self.j.get("auto") or time.monotonic() < self._auto_retry: return False
-        st = self.status(); s = st["session"].isoformat()
-        if self.j.get("auto_done") == s: return False
-        on_time = st["phase"] == "decide" and st["now"] >= st["next_decision"]; late = st["phase"] == "closed" and self.account == "builtin" and st["now"].date() == st["session"] 
-        if not (on_time or late): return False
-        try:
-            self.auto_run(); self.j.set("auto_done", s); return True
-        except (QuoteError, BrokerError, ActionError) as e:
-            self._auto_retry = time.monotonic() + 60; self.j.note(f"Automatic trading will retry in a minute: {e}", "warning"); return False
+    def due(self) -> bool:
+        """Is it time for today's decision? 15 minutes before the close; the built-in account may also catch up afterwards, on closing quotes, until the next session opens."""
+        st = self.status(); return bool(self.j.get("auto")) and self.j.get("auto_done") != st["session"].isoformat() and ((st["phase"] == "decide" and st["now"] >= st["next_decision"]) or (st["phase"] == "closed" and self.account == "builtin"))
 
-    def auto_run(self) -> None:
-        p = self.plan(force=True); n = 0
+    def auto_tick(self) -> bool:
+        if time.monotonic() < self._retry or not self.due(): return False
+        s = self.status()["session"].isoformat()
+        try:
+            if self.auto_run(): self.j.set("auto_done", s); return True
+            self._retry = time.monotonic() + 60; return False
+        except (QuoteError, BrokerError, ActionError) as e: self._retry = time.monotonic() + 60; self.j.note(f"Automatic trading will retry in a minute: {e}", "warning"); return False
+
+    def auto_run(self) -> bool:
+        """The daily decision: close what is due, then open what the filter wants. False = something had no quotes, so look again in a minute."""
+        st = self.status(); shut = st["phase"] == "closed"; s = st["session"]
+        if self._told != s: self._told = s; self.feed.emit("decision", session=s.isoformat())
+        p = self.look(force=True); C = self.chains(); blind = {x for x in SYMS if x not in C or not C[x].live}; n = 0
+        if len(blind) == len(SYMS):
+            if not shut: raise QuoteError("there are no live option quotes right now.")
+            self.j.note(f"No decision for {s:%b %-d}: the option quotes are switched off for the night. The next one is on {st['next_decision']:%A at %-I:%M %p} New York time."); return True
+        orders = sum(e["action"] in ("EXIT", "ENTER") for e in p["exits"] + p["entries"]); self._hurry = min(1., 600 / max(orders * sum(self.waits), 1)); time.sleep(self.pause)      # all orders have to fit into ten minutes
         for e in p["exits"]:
-            if e["action"] == "EXIT" and e["trade"]["status"] == "open": self.exit(e["trade"]["id"], wait=True, reason=e["reason"].rstrip(".")); n += 1
-        for sym in SYMS:                             # plan again after every trade: slots, risk and equity have changed
+            if e["action"] == "EXIT" and e["trade"]["status"] == "open" and e["trade"]["sym"] not in blind: self.exit(e["trade"]["id"], wait=True, reason=e["reason"], why=e["why"]); n += 1; time.sleep(self.pause)
+        for sym in [e["sym"] for e in p["entries"]]:  # plan again after every trade: slots, money in use and equity have changed
             e = next(x for x in self.plan()["entries"] if x["sym"] == sym)
-            if e["action"] == "ENTER": self.enter(e["ticket"]["id"], wait=True); n += 1
-        if not n: self.j.note(f"Automatic check for {p['session']}: nothing to do.")
+            if e["action"] == "ENTER": self.enter(e["ticket"]["id"], wait=True); n += 1; time.sleep(self.pause)
+        if not n and not blind: self.j.note(f"Decision for {p['session']}: nothing to do.")
+        self.look(); return shut or not blind
+
+    pause = 0.                                        # seconds between actions; the app sets a few so that each one can be watched
+
+    def again(self) -> dict:
+        """Something was changed by hand: look again on the next beat, so that everyone who is watching sees it."""
+        self._looked = -1e9; return {}
+
+    def beat(self) -> None:
+        """One turn of the endless loop: decide when it is time, otherwise keep the picture fresh. Unwatched, it looks once in a while so that marks and warnings stay current."""
+        if self.auto_tick(): return
+        st = self.status(); wait = {"open": 60, "decide": 45, "closed": 900}[st["phase"]] if self.feed.watchers else {"open": 1800, "decide": 300, "closed": 7200}[st["phase"]]; key = (st["session"], st["phase"] == "closed")
+        if time.monotonic() - self._looked >= wait or (self._mind and self._mind[0] != key): self.look()
 
     # ------------------------------------------------------------ settings
 
-    def settings(self) -> dict:
-        return {"account": self.account, "risk": float(self.j.get("risk")), "start": float(self.j.get("start")), "auto": bool(self.j.get("auto")), "brake": bool(self.j.get("brake")), "alpaca": load_keys(self.keyfile) is not None}
+    def settings(self) -> dict: return {"account": self.account, "level": self.level.key, "levels": [{"key": x.key, "name": x.name, "call": x.call, "spread": x.spread, "cap": x.cap} for x in LEVELS.values()], "start": float(self.j.get("start")), "auto": bool(self.j.get("auto")), "min_hold": int(self.j.get("min_hold")), "alpaca": load_keys(self.keyfile) is not None}
 
-    def update(self, risk: float | None = None, auto: bool | None = None, account: str | None = None, start: float | None = None, brake: bool | None = None) -> dict:
-        if risk is not None:
-            if not RISK_MIN <= risk <= RISK_MAX: raise ActionError(f"Risk per trade must be between {RISK_MIN:.1%} and {RISK_MAX:.0%}.")
-            self.j.set("risk", round(float(risk), 4))
+    def update(self, level: str | None = None, auto: bool | None = None, account: str | None = None, start: float | None = None, min_hold: int | None = None) -> dict:
+        if level is not None:
+            if level not in LEVELS: raise ActionError("Unknown risk level.")
+            self.j.set("level", level); self.j.note(f"Risk level set to {LEVELS[level].name.lower()}. It applies to new trades.")
         if account is not None:
             if account not in ("builtin", "alpaca") or (account == "alpaca" and not load_keys(self.keyfile)): raise ActionError("Connect an Alpaca paper account first.")
             if account != self.account: self.j.set("account", account); self.j.set("auto_done", None)
         if start is not None:
-            if not 1_000 <= start <= 1e9: raise ActionError("The starting balance must be at least $1,000.")
+            self._balance(start)
             if self.j.trades("builtin", "open", "closed"): raise ActionError("The built-in account already has trades. Reset it to change the starting balance.")
             self.j.set("start", float(start))
-        if brake is not None: self.j.set("brake", bool(brake)); self.j.note(f"Crash brake turned {'on' if brake else 'off'}.")
+        if min_hold is not None:
+            if min_hold not in (1, 3): raise ActionError("Winners can be held for at least 1 or 3 days.")
+            self.j.set("min_hold", min_hold)
         if auto is not None: self.j.set("auto", bool(auto)); self.j.note(f"Automatic trading turned {'on' if auto else 'off'}.")
         return self.settings()
 
+    @staticmethod
+    def _balance(x: float) -> None:
+        if not 1_000 <= x <= 1e9: raise ActionError("The starting balance must be at least $1,000.")
+
     def reset_builtin(self, start: float) -> dict:
         """Start over. Old trades are kept in the file under an archive name."""
-        if not 1_000 <= start <= 1e9: raise ActionError("The starting balance must be at least $1,000.")
-        tag = f"builtin-{datetime.now():%Y%m%d%H%M%S}"
+        self._balance(start); tag = f"builtin-{datetime.now():%Y%m%d%H%M%S}"
         with self.j._db() as db:
             for t in ("trades", "equity"): db.execute(f"update {t} set account = ? where account = 'builtin'", (tag,))
         self.j.set("start", float(start)); self.j.set("auto_done", None); self.j.note(f"Built-in account restarted with ${start:,.0f}."); return self.settings()
@@ -271,5 +335,4 @@ class Service:
         if not key or not secret: raise ActionError("Enter both the key and the secret.")
         a = self.make_broker(key, secret).account(); save_keys(self.keyfile, key, secret); self.j.set("account", "alpaca"); self.j.set("auto_done", None); self.j.note(f"Connected Alpaca paper account {a['number']}."); return a
 
-    def disconnect(self) -> dict:
-        self.keyfile.unlink(missing_ok=True); self.j.set("account", "builtin"); self.j.note("Disconnected Alpaca and deleted the saved keys."); return self.settings()
+    def disconnect(self) -> dict: self.keyfile.unlink(missing_ok=True); self.j.set("account", "builtin"); self.j.note("Disconnected Alpaca and deleted the saved keys."); return self.settings()

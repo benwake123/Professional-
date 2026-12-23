@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LIBRARY = Path.home() / "Library/Application Support/OptEdge"                                       # where `optedge install` keeps the program on a Mac, see mac.py
+HOME = Path(os.environ.get("OPTEDGE_HOME") or (LIBRARY if (LIBRARY / "state").exists() else ROOT))      # trades, settings and broker keys: one account, wherever the program is started from
 DATA = Path(os.environ.get("OPTEDGE_DATA", ROOT / "data"))
 RAW = Path(os.environ.get("OPTEDGE_RAW", DATA / "raw"))
 REPORTS = ROOT / "reports"

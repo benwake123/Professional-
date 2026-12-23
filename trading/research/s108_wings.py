@@ -1,0 +1,19 @@
+"""Refits the smile model with realistic wings. The quadratic smile priced 5-delta puts 50% too high and too calm, which made tiny put spreads look riskless.
+New shape: iv/atm = 1 + b x + c (sqrt((x-m)^2 + s^2) - sqrt(m^2 + s^2)), the SVI form applied to volatility: straight wings, one bend. Real quotes 2011-2022."""
+import sys, json, itertools, numpy as np, pandas as pd
+sys.path.insert(0, "research"); import lab
+from optedge import config
+cb, vix, ohlc, lv = lab.series(config.VALID_END); ht = np.log(vix / vix.rolling(63).mean()); Q = pd.read_parquet("data/wing_quotes.parquet"); Q["date"] = pd.to_datetime(Q.d, unit="D"); Q = Q[(Q["T"] * 365).between(3.5, 60) & Q.x.between(-5.5, 3.5)]
+Q["w"] = 1 / Q.groupby(["sym", "d", "e", pd.cut(Q.x, np.arange(-6, 4.1, .5))], observed=True).x.transform("size"); out = {}
+class Z: pass
+def atm_table(sym, gap, sk, tr):
+    import duckdb
+    days = duckdb.connect().execute(f"select distinct d from 'data/chain_{sym}.parquet' where d <= {(np.datetime64(config.VALID_END) - lab.EPOCH).astype(int)} order by d").fetchnumpy()["d"]; S = np.load(f"data/smile_{sym}.npy"); D = pd.DatetimeIndex(lab.EPOCH + days.astype("timedelta64[D]")); z = pd.concat([pd.DataFrame(S[:, s, :3], index=D, columns=["T", "F", "atm"]) for s in range(5)]).dropna(); z = z[(z.index >= "2011") & (z["T"] >= 2 / 365) & (z.atm > .03)]
+    o = Z(); o.A = lab.smile_features(lv[sym].reindex(z.index).to_numpy(), ht.reindex(z.index).to_numpy(), gap.reindex(z.index).to_numpy(), (lv[sym] - lab.before(lv[sym])).reindex(z.index).to_numpy(), sk.reindex(z.index).to_numpy(), tr.reindex(z.index).to_numpy(), z["T"].to_numpy()); ok = np.isfinite(o.A).all(1); o.A = o.A[ok]; o.y = np.log(z.atm.to_numpy()[ok]); o.near = (z["T"].to_numpy()[ok] * 365 > 5) & (z["T"].to_numpy()[ok] * 365 < 20); return o
+def h(x, m, s): return np.sqrt((x - m) ** 2 + s * s) - np.sqrt(m * m + s * s)
+for sym, q in Q.groupby("sym"):
+    close = ohlc[lab.INDEX[sym]].close; gap = lab.vol_gap(close, lv[sym]); sk = lab.skew10(cb, close.index); tr = lab.trend(close); A = lab.smile_features(lv[sym].reindex(q.date).to_numpy(), ht.reindex(q.date).to_numpy(), gap.reindex(q.date).to_numpy(), (lv[sym] - lab.before(lv[sym])).reindex(q.date).to_numpy(), sk.reindex(q.date).to_numpy(), tr.reindex(q.date).to_numpy(), q["T"].to_numpy()); ok = np.isfinite(A).all(1); A, q = A[ok], q[ok]; y = q.ratio.to_numpy() - 1; w = np.sqrt(q.w.to_numpy()); x = q.x.to_numpy(); best = (1e9,); sub = np.random.default_rng(0).choice(len(q), 60000, replace=False)
+    for m, s in itertools.product(np.arange(.2, 1.6, .2), np.arange(.2, 1.8, .2)):
+        M = np.hstack([A * x[:, None], A * h(x, m, s)[:, None]])[sub] * w[sub, None]; z = y[sub] * w[sub]; c, *_ = np.linalg.lstsq(M, z, rcond=None); e = ((M @ c - z) ** 2).sum(); best = min(best, (e, m, s))
+    _, m, s = best; M = np.hstack([A * x[:, None], A * h(x, m, s)[:, None]]); c, *_ = np.linalg.lstsq(M * w[:, None], y * w, rcond=None); f = M @ c; r2 = 1 - np.average((y - f) ** 2, weights=q.w) / np.average((y - np.average(y, weights=q.w)) ** 2, weights=q.w); z = atm_table(sym, gap, sk, tr); a, *_ = np.linalg.lstsq(z.A, z.y, rcond=None); err = z.y - z.A @ a; P = np.vstack([a, c[:17], c[17:]]); print(f"   at-the-money level: R2 {1 - err.var() / z.y.var():.3f}, typical error {np.median(np.abs(err[z.near])):.3f} (log) at 5-20 days; mean error by VIX band", pd.Series(err).groupby(pd.cut(np.exp(z.A[:, 1]), [0, 13, 16, 20, 26, 35, 100]).astype(str)).mean().round(3).to_dict()); out[sym] = {"coef": P.tolist(), "m": m, "s": s}; print(f"{sym}: bend at {m:.1f}, width {s:.1f}, R2 {r2:.3f}"); q = q.assign(fit=1 + f); print(q.groupby(pd.cut(q.x, [-6, -5, -4, -3, -2.5, -2, -1.5, -1, -.5, 0, .5, 1, 1.5, 2, 2.5, 4]), observed=True)[["ratio", "quad", "fit"]].mean().round(2).T.to_string())
+json.dump(out, open("data/smile_wings.json", "w"))

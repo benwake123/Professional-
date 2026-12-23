@@ -13,6 +13,8 @@ from pathlib import Path
 
 import requests
 
+from .desk import floor
+
 PAPER = "https://paper-api.alpaca.markets"
 DATA = "https://data.alpaca.markets"
 DONE = {"filled", "canceled", "expired", "rejected", "done_for_day", "replaced"}
@@ -74,10 +76,11 @@ class AlpacaPaper:
         return out
 
     def submit(self, legs: list[dict], contracts: int, net_debit: float, closing: bool, client_id: str) -> str:
-        """One all-or-nothing order for every leg. net_debit > 0 pays, < 0 receives (Alpaca's own sign convention)."""
+        """One order for the whole trade. net_debit > 0 pays, < 0 receives. A single leg goes out as an ordinary order (whose limit is always positive), several legs as one all-or-nothing order."""
         def leg(g):
             buy = (g["side"] > 0) != closing
             return {"symbol": g["symbol"], "ratio_qty": str(g["qty"]), "side": "buy" if buy else "sell", "position_intent": f"{'buy' if buy else 'sell'}_to_{'close' if closing else 'open'}"}
+        if len(legs) == 1: g = leg(legs[0]); return self._call("POST", f"{PAPER}/v2/orders", json={"symbol": g["symbol"], "qty": str(contracts * legs[0]["qty"]), "side": g["side"], "type": "limit", "limit_price": f"{abs(net_debit):.2f}", "time_in_force": "day", "position_intent": g["position_intent"], "client_order_id": client_id})["id"]
         body = {"order_class": "mleg", "qty": str(contracts), "type": "limit", "limit_price": f"{net_debit:.2f}", "time_in_force": "day", "client_order_id": client_id, "legs": [leg(g) for g in legs]}
         return self._call("POST", f"{PAPER}/v2/orders", json=body)["id"]
 
@@ -91,7 +94,10 @@ class AlpacaPaper:
         legs = [g for g in o.get("legs") or [] if g.get("filled_avg_price") not in (None, "")]
         if legs and len(legs) == len(o["legs"]):
             return sum((1 if g["side"] == "buy" else -1) * float(g.get("ratio_qty") or 1) * float(g["filled_avg_price"]) for g in legs)
-        return float(o["filled_avg_price"]) if o.get("filled_avg_price") not in (None, "") else None
+        if o.get("filled_avg_price") in (None, ""): return None
+        return float(o["filled_avg_price"]) * (-1 if o.get("side") == "sell" and not legs else 1)      # selling a single option brings money in
+
+    def held(self) -> set[str]: return {p["symbol"] for p in self._call("GET", f"{PAPER}/v2/positions") or []}
 
     def cancel(self, oid: str) -> None:
         try:
@@ -124,7 +130,8 @@ def work(broker, legs: list[dict], contracts: int, closing: bool, tag: str, wait
             b, a = q[g["symbol"]]; s = sign * g["side"] * g["qty"]; mid += s * .5 * (a + b); worst += s * (a if s > 0 else b)
         frac = i / max(len(waits) - 1, 1); price = mid + frac * (worst - mid)
         if closing and i == len(waits) - 1:
-            price += .02 + .1 * (worst - mid)        # an exit has to happen: allow a little beyond the quotes
+            price = min(price + .02 + .1 * (worst - mid), -floor(legs)) if len(legs) > 1 else price + .02 + .1 * (worst - mid)      # an exit has to happen: go a little past the quotes, but never pay more than the width of the spread
+        if len(legs) == 1: price = max(price, .01) if sign * legs[0]["side"] > 0 else min(price, -.01)      # one option always has a price above zero
         price = round(price, 2) if abs(price) >= .005 else .01     # a limit of exactly zero may be refused
         oid = broker.submit(legs, left, price, closing, f"{tag}-{i}"); on_order(oid); end = clock() + wait; o = broker.order(oid)
         while o["status"] not in DONE and clock() < end:

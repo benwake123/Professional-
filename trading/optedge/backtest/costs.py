@@ -7,7 +7,6 @@ ask around each historical mid. Trades still buy the ask and sell the bid.
 """
 from __future__ import annotations
 
-import duckdb
 import numpy as np
 import pandas as pd
 
@@ -19,6 +18,7 @@ DTE_EDGES = np.array([-1, 1, 4, 11, 20, 46, 400])
 
 def spread_table(sym: str, y0: int = 2021, y1: int = 2022) -> np.ndarray:
     """Median full spread / ETF price, shape (delta bin, dte bin)."""
+    import duckdb                                                  # only the research needs it
     px = pd.read_parquet(config.DATA / "bars.parquet"); px = px[px.sym == sym][["date", "close"]]
     con = duckdb.connect(); con.register("px", px)
     d = con.execute(f"""select abs(delta) ad, c.e - c.d dte, (ask - bid) / px.close sp from read_parquet('{config.DATA}/chain_{sym}.parquet') c

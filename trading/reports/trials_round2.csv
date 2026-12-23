@@ -1,0 +1,17 @@
+script,what was varied,combinations,years used
+s90 s91,"put spreads, condors and lizards: structure, expiry, market state, exit",936,1991-2022
+s93,"target, stop, time limit and earliest exit of 60 structures at 5 expiries in 4 market states",588800,1991-2022
+s97,the same trades as daily income streams,103040,1991-2022
+s100,"four trades behind the first filter, five score limits",20,1998-2022
+s102,"strike, expiry, target, stop, time limit and earliest exit of the filtered call",35640,1998-2022
+s104,"60 structures behind the filter, four score limits",103040,1998-2022
+s105,"more inputs for the filter: three sets, four score limits",12,1998-2022
+s107,"small put spread: strikes, expiry, target, stop, time limit",5824,1991-2022
+s109,"models and training window of the filter, calls and puts",24,1998-2022
+s112,"other shapes on real quotes: expiry, filter, target, stop",816,1998-2022
+s113,"learning target, models, look-back and sizing by score",60,1998-2022
+s114,"put spread next to the calls: shape, exit, when to sell it",84,1998-2022
+s115,"call strike and expiry, put spread, exit and ETF on real quotes",480,2011-2022
+s116,"spread, exit, size and cap in whole accounts",47,1997-2022
+s117,"exit of the calls as a decision process",12,1997-2022
+s118,"stress tests around the final choice (not a search)",21,1997-2022

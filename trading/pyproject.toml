@@ -1,7 +1,7 @@
 [project]
 name = "optedge"
-version = "0.1.0"
-description = "Short-dated options research, signals and paper trading"
+version = "2.0.0"
+description = "Trades SPY and QQQ options on a paper account by itself, and shows live what its model is doing"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]

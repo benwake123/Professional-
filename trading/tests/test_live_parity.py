@@ -1,79 +1,71 @@
-"""The live code must do exactly what was backtested. Past days (2021-2022) are replayed through the live
-functions and compared, contract by contract and exit by exit, with the panel the results came from.
-Needs the research data folder; skipped without it."""
-from datetime import datetime, timedelta
+"""What trades must be what was tested. The running filter has to reproduce the frozen scores of the locked 2026 test, and the live code has to pick the contracts,
+prices and results that the backtest found in real option quotes. Needs the research data folder; skipped without it."""
+from datetime import date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from optedge import config
-from optedge.live import signals
+from optedge.filter.brain import Brain
+from optedge.live import desk
 from optedge.live.clock import ET
-from optedge.live.engine import EPOCH, Surface
-from optedge.live.quotes import ChainSnapshot, Daily, clean
+from optedge.live.quotes import Chain, Prices, clean
+from optedge.rules import CALLS, SPREADS
 
-pytestmark = pytest.mark.skipif(not (config.DATA / "chain_SPY.parquet").exists(), reason="research data not downloaded")
-NEED = ["bull_rr_25_30_10", "bull_rr_35_35_10", "put_credit_35_10"]
+pytestmark = pytest.mark.skipif(not (config.DATA / "real_dry.parquet").exists(), reason="research data not downloaded")
+COLS = ["sym", "date", "open", "high", "low", "close"]
+
+
+def research_history(until: str) -> pd.DataFrame:
+    """The research tables in the shape the live system stores."""
+    d = config.DATA; flat = lambda s, x: pd.DataFrame({"sym": s, "date": x.index, "open": x, "high": x, "low": x, "close": x}).dropna(); I = pd.read_parquet(d / "index_long.parquet"); E = pd.read_parquet(d / "etf_ohlc.parquet"); C = pd.read_parquet(d / "cboe.parquet"); V = pd.read_parquet(d / "vxn_full.parquet")
+    t = pd.concat([I[I.sym.isin(["SPX", "NDX"])][COLS], flat("VIX", C.vix), E[E.sym.isin(["SPY", "QQQ"])][COLS], flat("VIX3M", C.vix3m), flat("SKEW", C["skew"]), flat("VXN", V.vxn), flat("RATE", pd.read_parquet(d / "treasury.parquet")["3_month"].astype(float))], ignore_index=True); t = t[t.date <= until]
+    return t.sort_values(["sym", "date"]).reset_index(drop=True)
+
+
+def test_the_running_filter_reproduces_the_frozen_scores(tmp_path):
+    """Fed with the data of the locked test up to one day, as if live, the brain must give the score the test used for that day."""
+    f = pd.read_pickle(config.DATA / "final_2026.pkl"); raw = research_history("2026-12-21"); b = Brain(tmp_path / "x"); n = 0
+    for day in ("2026-03-31", "2026-06-30", "2026-11-30"):
+        day = date.fromisoformat(day); past, new = raw[raw.date < pd.Timestamp(day)], raw[(raw.date <= pd.Timestamp(day)) & (raw.date > pd.Timestamp(day) - pd.Timedelta(days=30))]; b.raw = past; m = b.see(Prices(new, day, datetime(day.year, day.month, day.day, 16, tzinfo=ET)))
+        for s in ("SPY", "QQQ"): q = m.rows[s].set_index("date").score; old = pd.Series(f["score"][s], f["dates"]).reindex(q.index); k = (q.index.year == 2026) & old.notna(); assert m.score(s) == q.iloc[-1] and (q[k] - old[k]).abs().max() < 1e-9; n += k.sum()
+    assert n > 700 and len(b.years) > 25 and b.votes is not None
 
 
 @pytest.fixture(scope="module", params=["SPY", "QQQ"])
 def world(request):
-    from optedge.backtest.structures import build_panel
+    from optedge.backtest.costs import modernize, spread_table
     from optedge.data import chains
-    from optedge.strategy import attach
-    s = request.param; ch = chains.load(s, since="2021-01-01"); B = pd.read_parquet(config.DATA / "bars.parquet"); B = B[B.date <= config.VALID_END]; cb = pd.read_parquet(config.DATA / "cboe.parquet"); cb = cb[cb.index <= config.VALID_END]
-    C = B[B.sym.isin(["SPY", "QQQ"])].pivot(index="date", columns="sym", values="close"); C["VIX"], C["VIX3M"] = cb.vix.reindex(C.index), cb.vix3m.reindex(C.index)
-    P = attach(build_panel(ch, C[s], structures=NEED, buckets=("w2",), cross=1.0, commission=0., fees=.05), C[s], cb.vix, cb.vix3m)
-    return s, ch, C, P
+    s = request.param; P = pd.read_parquet(config.DATA / "real_dry.parquet"); P = P[(P.sym == s) & (P.date >= "2021-01-01") & (((P.struct == "call_20") & (P.bucket == "w3")) | ((P.struct == "ps_10_3") & (P.bucket == "w1")))]; ch = chains.load(s, since="2020-12-15"); modernize(ch, pd.read_parquet(config.DATA / "bars.parquet").query("sym == @s").set_index("date").close, spread_table(s)); return s, ch, P
 
 
-def daily_at(C, day) -> Daily:
-    d = C[C.index <= day].iloc[-500:]; return Daily(d.copy(), .01, day.date(), datetime(day.year, day.month, day.day, 16, tzinfo=ET))
-
-
-def snapshot(s, ch, C, day) -> tuple[ChainSnapshot, pd.Series]:
-    q = ch.day_slice(ch.dates.get_loc(day)); d = pd.DataFrame({n: ch.c[n][q] for n in ("e", "k", "cp", "bid", "ask", "delta")}); u, inv = np.unique(d.e, return_inverse=True); d["expiry"] = np.array([EPOCH + timedelta(int(e)) for e in u], dtype=object)[inv]; d["dte"] = d.e.astype(int) - int(ch.days[ch.dates.get_loc(day)]); d["cp"] = d.cp.astype(int)
+def snapshot(s, ch, day, spot) -> Chain:
+    q = ch.day_slice(ch.dates.get_loc(day)); d = pd.DataFrame({n: ch.c[n][q] for n in ("e", "k", "cp", "bid", "ask", "delta")}); u, inv = np.unique(d.e, return_inverse=True); d["expiry"] = np.array([date(1970, 1, 1) + timedelta(int(e)) for e in u], dtype=object)[inv]; d["days"] = d.e.astype(int) - int(ch.days[ch.dates.get_loc(day)]); d["cp"] = d.cp.astype(int); d["symbol"] = ""
     for c in ("bid", "ask"): d[c] = d[c].astype(float)
-    return ChainSnapshot(s, day.date(), float(C.at[day, s]), datetime(day.year, day.month, day.day, 16, tzinfo=ET), clean(d))
+    return Chain(s, day.date(), float(spot), datetime(day.year, day.month, day.day, 16, tzinfo=ET), clean(d), sorted(set(d.expiry)))
 
 
-def sample(P, n=60, seed=7):
-    d = P[(P.struct == P.state.map(signals.TRADE)) & (P.date < "2022-12-15")]; return d.sample(n, random_state=seed)
+def test_live_picks_the_contracts_and_prices_of_the_backtest(world):
+    s, ch, P = world; same = []; n = 0; money = []
+    for r in P.sample(120, random_state=4).itertuples():
+        eng = CALLS if r.struct == "call_20" else SPREADS; C = snapshot(s, ch, r.date, r.spot); exp = r.date.date() + timedelta(int(r.dte)); legs = desk.find_legs(s, eng, C, exp, .01)
+        if legs is None: continue
+        ks = [r.k1] if eng is CALLS else [r.k1, r.k2]; same += [abs(g["strike"] - k) / r.spot for g, k in zip(legs, ks)]; n += 1
+        if [g["strike"] for g in legs] == ks: c = desk.costs(legs, desk.net_prices(legs)[1]); assert c["entry"] == pytest.approx(r.entry, abs=2e-3) and c["maxloss"] == pytest.approx(r.maxloss, abs=2e-3); money.append(1)
+    assert n > 100 and np.mean(np.array(same) == 0) > .6 and np.mean(same) < .003 and len(money) > 50
 
 
-def test_same_state_same_strikes_same_cost(world):
-    s, ch, C, P = world; n = 0
-    for r in sample(P).itertuples():
-        D = daily_at(C, r.date); m = signals.market(D, s, True); assert m["state"] == r.state
-        snap = snapshot(s, ch, C, r.date); S = Surface(snap, .01)
-        if not S.ok: continue
-        t = S.traded; a = snap.table.set_index(["expiry", "k", "cp"]).delta; t["delta"] = [a[(e, k, c)] for e, k, c in zip(t.expiry, t.k, t.cp)]       # archive deltas -> strikes must match exactly
-        legs = signals.find_legs(s, r.struct, S); assert [g["strike"] for g in legs] == [x for x in (r.k1, r.k2, r.k3) if np.isfinite(x)]
-        c = signals.costs(legs, signals.net_prices(legs)[1]); assert c["entry"] == pytest.approx(r.entry, abs=1e-4); assert c["maxloss"] == pytest.approx(r.maxloss, abs=1e-4); n += 1
-    assert n >= 50
-
-
-def test_own_deltas_pick_the_same_or_the_next_strike(world):
-    s, ch, C, P = world; gaps = []
-    for r in sample(P, 60, 11).itertuples():
-        S = Surface(snapshot(s, ch, C, r.date), .01); legs = signals.find_legs(s, r.struct, S)
-        gaps += [abs(g["strike"] - k) / r.spot for g, k in zip(legs, (r.k1, r.k2, r.k3))]
-    assert np.mean(gaps) < .002 and np.mean(np.array(gaps) == 0) > .55 and np.max(gaps) < .02
-
-
-def test_same_exit_day_and_profit(world):
-    s, ch, C, P = world; sess = ch.dates; checked = early = 0
-    for r in sample(P, 80, 3).itertuples():
-        i = sess.get_loc(r.date); snap = snapshot(s, ch, C, r.date); m0 = signals.market(daily_at(C, r.date), s, True); legs = []
-        for l, (side, right, _, qty) in enumerate(signals.STRUCTURES[r.struct]): legs.append({"side": side, "right": right, "strike": getattr(r, f"k{l + 1}"), "qty": qty, "expiry": (r.date + pd.Timedelta(days=r.dte)).date().isoformat()})
-        t = {"opened": r.date.date().isoformat(), "legs": legs, "entry": r.entry, "maxloss": r.maxloss, "spot0": m0["close"], "vix0": m0["vix"], "sd63": m0["sd63"]}
-        V = np.array([[getattr(r, f"V{h}") for h in range(1, 8)]]); M = np.array([[getattr(r, f"m{h}") for h in range(1, 8)]]); X = np.array([[getattr(r, f"d{h}") for h in range(1, 8)]]); Z = np.array([[getattr(r, f"s{h}") for h in range(1, 8)]], dtype=object)
-        want = int(signals._exit.exit_day(V, M, X, Z)[0]); got = None
+def test_live_marks_and_exits_agree_with_the_backtest(world):
+    s, ch, P = world; D = ch.dates; checked = exits = 0; spot = P.drop_duplicates("date").set_index("date").spot
+    for r in P[P.date < "2022-12-05"].sample(120, random_state=9).itertuples():
+        eng = CALLS if r.struct == "call_20" else SPREADS; legs = [{"side": a, "right": b, "strike": k, "qty": q, "expiry": (r.date + pd.Timedelta(days=int(r.dte))).date().isoformat()} for (a, b, _, q), k in zip(eng.legs, (r.k1, r.k2))]; t = {"engine": eng.key, "opened": r.date.date().isoformat(), "expiry": legs[0]["expiry"], "legs": legs, "entry": r.entry, "maxloss": r.maxloss, "unit": r.maxloss if eng is CALLS else r.entry}; i = D.get_loc(r.date)
         for h in range(1, 6):
-            day = sess[i + h]; D = daily_at(C, day); v = signals.mark(t, snapshot(s, ch, C, day))
-            if v is None or v["estimated"] or r.stale or not np.isfinite(getattr(r, f"pnl{h}")): break      # archive gap: nothing to compare
-            e = signals.exit_check(t, D, signals.market(D, s, True), v); assert e["day"] == h; assert e["r"] == pytest.approx(getattr(r, f"pnl{h}") / r.maxloss, abs=1e-3)
-            if e["action"] == "EXIT": got = h; break
-        if got is not None: assert got == want; checked += 1; early += got < 5
-    assert checked >= 60
+            day = D[i + h]; from optedge.live.clock import sessions_since
+            if sessions_since(r.date.date(), day.date()) != h or day not in spot.index or day.date().isoformat() >= t["expiry"]: break      # a gap in the archive: nothing to compare
+            v = desk.mark(t, snapshot(s, ch, day, spot[day]), .01); real = getattr(r, f"pnl{h}")
+            if v is None or v["estimated"] or not np.isfinite(real): break
+            e = desk.exit_check(t, day.date(), v); assert e["day"] == h and e["share"] == pytest.approx(max(real, -r.maxloss) / t["unit"], abs=.02); checked += 1; hit = real / t["unit"] >= eng.target or real / t["unit"] <= -eng.stop or (eng is CALLS and h == 5)
+            if abs(real / t["unit"] - eng.target) > .02 and abs(real / t["unit"] + eng.stop) > .02: assert (e["action"] == "EXIT") == hit
+            if e["action"] == "EXIT": exits += 1; break
+    assert checked > 200 and exits > 60

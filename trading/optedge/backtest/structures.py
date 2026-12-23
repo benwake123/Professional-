@@ -58,7 +58,7 @@ STRUCTURES: dict[str, list[tuple[int, int, float, int]]] = {
 }
 FAR = {"w1": "m1", "w2": "m1", "m1": "m2", "x": "w2"}     # far expiry paired with each near bucket
 # target calendar DTE and allowed window; every window outlives a 7-calendar-day hold
-BUCKETS = {"w1": (8, 7, 11), "w2": (14, 11, 20), "m1": (32, 24, 46), "m2": (62, 50, 90)}
+BUCKETS = {"w1": (8, 7, 11), "w2": (14, 11, 20), "w3": (21, 17, 26), "m1": (32, 24, 46), "m2": (62, 50, 90)}
 MAX_HOLD = 7   # trading days of marks stored (the strategy uses 3-5)
 
 
@@ -177,7 +177,7 @@ def select_expiry(ch: Chain, bucket: str) -> np.ndarray:
 
 
 def build_panel(ch: Chain, spot: pd.Series, structures=None, buckets=None, cross=config.SPREAD_CROSS,
-                commission=config.COMMISSION, fees=config.FEES, H=MAX_HOLD) -> pd.DataFrame:
+                commission=config.COMMISSION, fees=config.FEES, H=MAX_HOLD, max_gap=4) -> pd.DataFrame:
     """Long table: one row per (date, structure, bucket) with P&L per share after h = 1..H trading days."""
     c = ch.c
     sp = spot.reindex(ch.dates).to_numpy(float)
@@ -196,7 +196,7 @@ def build_panel(ch: Chain, spot: pd.Series, structures=None, buckets=None, cross
             exs = np.column_stack([ex, select_expiry(ch, FAR[bk]) if slot.any() else ex])
             L, entry, mid0, ml, mg, val, stale = _walk(
                 e, fl["k"], cp, fl["bid"], fl["ask"], fl["delta"], ch.key, ch.start, ch.days.astype(np.int64), exs, sp,
-                s.astype(np.int64), r.astype(np.int64), t.astype(np.float64), q.astype(np.int64), slot, cross, fee, H, 4)
+                s.astype(np.int64), r.astype(np.int64), t.astype(np.float64), q.astype(np.int64), slot, cross, fee, H, max_gap)
             ok = np.isfinite(entry) & (ml > 0.02)
             d = pd.DataFrame({"date": ch.dates[ok], "sym": ch.sym, "struct": name, "bucket": bk,
                               "dte": (ex - ch.days)[ok], "spot": sp[ok], "entry": entry[ok], "mid0": mid0[ok],

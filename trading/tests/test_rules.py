@@ -1,4 +1,4 @@
-"""The trading calendar, the five market states and the exit rule."""
+"""The trading calendar, the frozen numbers, and the two promises that tie the live system to the backtest: same exits, same sizes."""
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -6,10 +6,11 @@ import pandas as pd
 import pytest
 
 from optedge import config
-from optedge.features.regime import FRESH_MAX, classify
-from optedge.live import clock
+from optedge.backtest.fast import barriers
+from optedge.backtest.ladder import _run
+from optedge.live import clock, desk
 from optedge.live.clock import ET
-from optedge.live.signals import _exit, contracts_for, expiry_payoff
+from optedge.rules import CALLS, CAP_PREMIUM, CAP_TOTAL, LEVELS, SPREADS, STRETCH, contracts, engine_for, units
 
 
 # ---------------------------------------------------------------- calendar
@@ -36,8 +37,7 @@ def test_other_time_zones_do_not_matter():
     a = datetime(2026, 7, 1, 15, 46, tzinfo=ET); b = clock.status(a.astimezone(ZoneInfo("Asia/Tokyo"))); assert b["session"] == date(2026, 7, 1) and b["phase"] == "decide"
 
 
-def test_counting_sessions():
-    d = date(2026, 12, 21); assert clock.add_sessions(d, 5) == date(2026, 12, 29) and clock.sessions_since(d, date(2026, 12, 29)) == 5 and clock.add_sessions(date(2026, 12, 29), -5) == d
+def test_counting_sessions(): d = date(2026, 12, 21); assert clock.add_sessions(d, 5) == date(2026, 12, 29) and clock.sessions_since(d, date(2026, 12, 29)) == 5 and clock.add_sessions(date(2026, 12, 29), -5) == d
 
 
 @pytest.mark.skipif(not (config.DATA / "bars.parquet").exists(), reason="research data not downloaded")
@@ -45,41 +45,56 @@ def test_calendar_matches_real_trading_days():
     b = pd.read_parquet(config.DATA / "bars.parquet", columns=["date", "sym"]); real = set(b[b.sym == "SPY"].date.dt.date); a, z = min(real), max(real); assert {a + timedelta(i) for i in range((z - a).days + 1) if clock.is_session(a + timedelta(i))} == real
 
 
-# ---------------------------------------------------------------- market states
+# ---------------------------------------------------------------- the frozen numbers
 
-def series(tail, vix, vix3m=20., up=True):
-    r = (.0008 if up else -.0012) + .008 * (-1.) ** np.arange(299); c = 100 * np.cumprod(np.r_[1., 1 + r, 1 + np.array(tail)]); i = pd.bdate_range("2020-01-01", periods=len(c)); v = np.full(len(c), 16.); v[len(c) - len(vix):] = vix; return pd.Series(c, i), pd.Series(v, i), pd.Series(vix3m, i)
-
-
-def state(*a, **k): return classify(*series(*a, **k), FRESH_MAX).state
-
-
-def test_the_five_states():
-    assert state([0.], [16.]).iloc[-1] == "up" and state([0.], [16.], up=False).iloc[-1] == "down" and state([-.012] * 3, [18.] * 3).iloc[-1] == "dip" and state([-.03], [25.]).iloc[-1] == "panic" and state([-.03], [25.], up=False).iloc[-1] == "panic"
-    assert state([-.012] * 3, [18.] * 3, up=False).iloc[-1] == "down"                                                    # a fall inside a downtrend is not a dip
+def test_the_rules_are_the_ones_that_were_tested():
+    """Any change here means the published results no longer describe what trades."""
+    assert (CALLS.legs, CALLS.days, CALLS.target, CALLS.stop, CALLS.sessions) == (((1, 1, .20, 1),), (21, 17, 26), .5, .6, 5) and (SPREADS.legs, SPREADS.target, SPREADS.stop) == (((-1, -1, .10, 1), (1, -1, .03, 1)), .9, 2.)
+    assert {k: (x.call, x.spread, x.cap) for k, x in LEVELS.items()} == {"careful": (.004, .05, .25), "standard": (.0075, .08, .40), "aggressive": (.0125, .10, .50)} and (CAP_PREMIUM, CAP_TOTAL, STRETCH) == (.45, .95, 3.)
+    assert [engine_for(x).key for x in (0., .49, .50, 1.)] == ["spreads", "spreads", "calls", "calls"] and [units(CALLS, x) for x in (.5, .66, .67, .79, .80, 1.)] == [1, 1, 2, 2, 3, 3]
 
 
-def test_fear_is_fresh_for_five_days_then_stale():
-    s = state([-.004] * 9, [25.] * 9).iloc[-9:]; assert list(s[:5]) == ["panic"] * 5 and set(s[5:]) == {"stale"}
+def test_expiries_are_the_fridays_of_the_backtest():
+    """fast.Tape.expiry decides in the backtest; desk.friday decides live."""
+    from optedge.backtest.fast import Tape
+    D = pd.bdate_range("2025-01-01", "2026-12-31"); t = Tape("SPY", D, *[None] * 10); epoch = date(1970, 1, 1)
+    for dte, e in ((21, CALLS), (7, SPREADS)): assert [epoch + timedelta(int(x)) for x in t.expiry(dte)] == [desk.friday(d.date(), e) for d in D]
 
 
-def test_states_use_no_future_data():
-    c, v, w = series([-.01, -.02, .01, .03, -.03, 0., 0., .02], [18, 25, 24, 19, 26, 22, 18, 17]); full = classify(c, v, w, FRESH_MAX).state
-    for k in range(1, 8): assert classify(c[:-k], v[:-k], w[:-k], FRESH_MAX).state.iloc[-1] == full.iloc[-1 - k]
+def test_a_holiday_friday_uses_the_thursday():
+    s = date(2026, 12, 22); listed = [date(2026, 12, d) for d in (23, 24, 28, 29, 30, 31)] + [date(2027, 1, 8), date(2027, 1, 15), date(2027, 1, 22)]; assert desk.pick_expiry(listed, s, SPREADS) == date(2026, 12, 31) and desk.pick_expiry(listed, s, CALLS) == date(2027, 1, 15) and desk.pick_expiry(listed[:3], s, CALLS) is None
 
 
-# ---------------------------------------------------------------- exits and sizes
+# ---------------------------------------------------------------- same exits and sizes as the backtest
 
-def test_exit_is_never_before_day_three_and_never_after_day_five():
-    r = np.random.default_rng(0); n = 4000; V, M, X = r.normal(0, .4, (n, 7)), r.normal(0, 1, (n, 7)), r.normal(0, .15, (n, 7)); S = r.choice(["panic", "dip", "up", "stale", "down"], (n, 7)).astype(object); d = _exit.exit_day(V, M, X, S); assert set(np.unique(d)) == {3, 4, 5}
+@pytest.mark.parametrize("eng", [CALLS, SPREADS])
+def test_exits_match_the_backtest(eng):
+    """Random profit paths through the live rule and through the backtest's barrier code: same day, same result."""
+    r = np.random.default_rng(3); n = 1500; opened = date(2026, 6, 1); exp = date(2026, 6, 26) if eng is CALLS else date(2026, 6, 12); H = clock.sessions_since(opened, exp); unit = r.uniform(.3, 5, n); share = np.cumsum(r.normal(0, .25 if eng is CALLS else .5, (n, H)), 1); V = share * unit[:, None]; R, X = barriers(np.repeat(V[:, :, None], 4, 2).astype(np.float32), unit, np.array([eng.target]), np.array([eng.stop]), np.array([min(eng.sessions, H)]), np.array([1]), 0., np.ones(1, int)); early = 0
+    for i in range(n):
+        t = {"engine": eng.key, "opened": opened.isoformat(), "expiry": exp.isoformat(), "entry": 1., "unit": unit[i], "legs": [{"side": -1, "strike": 100.}]}
+        for h in range(1, H + 1):
+            e = desk.exit_check(t, clock.add_sessions(opened, h), {"sell": V[i, h - 1] - 1., "spot": 100.2})
+            if e["action"] == "EXIT": break
+        assert h == X[i, 0] and V[i, h - 1] == pytest.approx(R[i, 0], abs=1e-5); early += h < X[:, 0].max()
+    assert early > .3 * n
 
 
-def test_contracts_never_break_the_total_limit():
-    r = np.random.default_rng(1)
-    for _ in range(3000):
-        eq, risk, size, one, used = r.uniform(5e3, 5e5), r.uniform(.005, .1), r.choice([.25, .5, 1.]), r.uniform(1, 60), r.uniform(0, .5); n, want = contracts_for(eq, risk, size, one, used * eq); assert n >= 0 and (n == 0 or used * eq + 100 * n * one <= min(12 * risk, .9) * eq + 1e-6) and abs(100 * n * one - want) <= 100 * one
+def test_sizes_match_the_backtest():
+    """A month of random signals through the live sizing rule and through the backtest's account."""
+    rng = np.random.default_rng(5)
+    for level in LEVELS.values():
+        for start in (6_000., 25_000., 100_000.):
+            N = 60; day0 = np.sort(rng.integers(0, 25, N)); hold = rng.integers(1, 8, N); kind = rng.integers(0, 2, N); score = np.where(kind == 0, rng.uniform(.5, 1, N), rng.uniform(0, .5, N)); cost = np.where(kind == 0, rng.uniform(80, 500, N), rng.uniform(600, 2600, N)); u = np.array([units(engine_for(s), s) for s in score], float); path = rng.normal(0, .15, (N, 10)).cumsum(1) * cost[:, None]
+            eq, n, at, _, _ = _run(day0, day0 + hold, kind, u, cost, path, 40, start, np.array([level.call, level.spread]), CAP_PREMIUM, level.cap, CAP_TOTAL, STRETCH, 10 ** 6, 0., 1.); live = []
+            for i in range(N):
+                live = [j for j in live if day0[j] + hold[j] > day0[i]]; tied = [sum(n[j] * cost[j] for j in live if kind[j] == k) for k in (0, 1)]; assert contracts(eq[day0[i]], level, engine_for(score[i]), score[i], cost[i], *tied)[0] == n[i]
+                if n[i]: live.append(i)
 
 
-def test_unlimited_risk_is_refused():
-    with pytest.raises(ValueError): expiry_payoff([{"side": -1, "qty": 1, "right": 1, "strike": 100.}])
-    assert expiry_payoff([{"side": -1, "qty": 1, "right": -1, "strike": 100.}, {"side": 1, "qty": 1, "right": -1, "strike": 90.}]) == (-10., 0.)
+# ---------------------------------------------------------------- money
+
+def test_costs_of_both_trades():
+    c = desk.costs([{"side": 1, "qty": 1, "right": 1, "strike": 750.}], 2.41); assert c["entry"] == pytest.approx(-2.4105) and c["maxloss"] == c["unit"] == pytest.approx(2.4105) and c["maxgain"] is None
+    c = desk.costs([{"side": -1, "qty": 1, "right": -1, "strike": 703.}, {"side": 1, "qty": 1, "right": -1, "strike": 682.}], -.65); assert c["entry"] == c["unit"] == pytest.approx(.649) and c["maxloss"] == pytest.approx(20.351) and c["maxgain"] == pytest.approx(.649)
+    with pytest.raises(ValueError): desk.costs([{"side": -1, "qty": 1, "right": 1, "strike": 100.}], -1.)

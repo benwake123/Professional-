@@ -37,11 +37,11 @@ function ticks(lo, hi, n) {
 }
 function logTicks(lo, hi) { const out = []; for (let p = Math.floor(Math.log10(lo)); p <= Math.ceil(Math.log10(hi)); p++) for (const m of [1, 2, 5]) { const v = m * 10 ** p; if (v >= lo * .999 && v <= hi * 1.001) out.push(v); } return out; }
 
-function dateTicks(x, width, left) {                       // years for long spans, months for short ones
+function dateTicks(x, width) {                             // years for long spans, months for short ones; always lined up with January
   const years = asDate(x.at(-1)).getFullYear() - asDate(x[0]).getFullYear(), byYear = years > 2, out = []; let last = null;
-  x.forEach((d, i) => { const t = asDate(d), k = byYear ? t.getFullYear() : t.getFullYear() * 12 + t.getMonth(); if (last !== null && k !== last) out.push([i, byYear ? String(k) : t.toLocaleDateString("en-US", t.getMonth() === 0 ? { month: "short", year: "numeric" } : { month: "short" })]); last = k; });
+  x.forEach((d, i) => { const t = asDate(d), k = byYear ? t.getFullYear() : t.getFullYear() * 12 + t.getMonth(); if (last !== null && k !== last) out.push([i, byYear ? String(k) : t.toLocaleDateString("en-US", t.getMonth() === 0 ? { month: "short", year: "numeric" } : { month: "short" }), k]); last = k; });
   if (out.length < 2) { const k = Math.max(Math.ceil(x.length / Math.max(Math.floor(width / 72), 1)), 1); return x.map((d, i) => [i, asDate(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })]).filter((_, i) => i % k === 0); }
-  const every = Math.ceil(out.length / Math.max(Math.floor(width / (byYear ? 52 : 58)), 1)); return out.filter((_, i) => i % every === 0);
+  const need = out.length / Math.max(Math.floor(width / (byYear ? 52 : 62)), 1), every = byYear ? Math.ceil(need) : [1, 2, 3, 4, 6].find(n => n >= need) || 12; return out.filter(t => t[2] % every === 0);
 }
 
 // ---------------------------------------------------------------- frame: title, legend, table view, tooltip, resizing
@@ -116,19 +116,20 @@ const topBar = (x, y0, y1, w) => { const up = y1 < y0, r = Math.min(4, w / 2, Ma
 
 // ---------------------------------------------------------------- columns with comparison dots, or grouped columns
 // rows: {name, bar | bars[], dots: []}
-export function columnChart({ title, sub, label, rows, bars, dots = [], height = 260, fmt = v => num(v) + "%", spans = [], xName = "", every = 1 }) {
+export function columnChart({ title, sub, label, rows, bars, dots = [], height = 260, fmt = v => num(v) + "%", spans = [], marks = [], xName = "", every = 1 }) {
   const vals = rows.flatMap(r => [...r.bars, ...(r.dots || [])]).filter(v => v != null), lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), pad = (hi - lo) * .06;
   return frame({ title, sub, label, height, legend: [...bars.map(b => ({ ...b, kind: "box" })), ...dots.map(d => ({ ...d, kind: "dot" }))], table: () => ({ head: [xName, ...bars.map(b => b.name), ...dots.map(d => d.name)], rows: rows.map(r => [r.name, ...r.bars.map(fmt), ...(r.dots || []).map(fmt)]) }),
     draw(svg, W, t) {
-      const L = 46, R = 8, T = 12, B = 26, iw = W - L - R, ih = height - T - B, a = lo - (lo < 0 ? pad : 0), b = hi + pad, Y = v => T + ih * (1 - (v - a) / (b - a)), band = iw / rows.length, gap = 2, bw = Math.min(24, (band * .62 - gap * (bars.length - 1)) / bars.length), y0 = Y(0);
+      const L = 46, R = 8, T = spans.some(p => p.top) ? 30 : 12, B = 26, iw = W - L - R, ih = height - T - B, a = lo - (lo < 0 ? pad : 0), b = hi + pad, Y = v => T + ih * (1 - (v - a) / (b - a)), band = iw / rows.length, gap = 2, bw = Math.min(24, (band * .62 - gap * (bars.length - 1)) / bars.length), y0 = Y(0);
       for (const v of ticks(a, b, Math.round(ih / 46))) svg.append(s("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--grid)" }), s("text", { x: L - 8, y: Y(v) + 4, "text-anchor": "end" }, fmt(v)));
-      for (const p of spans) { const x = L + band * rows.findIndex(r => r.name === p.from), z = p.to ? L + band * (rows.findIndex(r => r.name === p.to) + 1) : W - R; svg.prepend(s("rect", { x, y: T, width: z - x, height: ih, fill: "var(--ink)", opacity: .045 })); if (z - x > 60) svg.append(s("text", { x: x + 6, y: T + ih - 7 }, z - x > 170 ? p.label : p.short || p.label)); }
+      for (const p of spans) { const x = L + band * rows.findIndex(r => r.name === p.from), z = p.to ? L + band * (rows.findIndex(r => r.name === p.to) + 1) : W - R; svg.prepend(s("rect", { x, y: p.top ? 2 : T, width: z - x, height: p.top ? ih + T - 2 : ih, fill: "var(--ink)", opacity: .045 })); if (z - x > 60) svg.append(s("text", { x: x + 6, y: p.top ? 17 : T + ih - 7 }, z - x > 170 ? p.label : p.short || p.label)); }
       const skip = Math.max(every, Math.ceil(rows.length / Math.floor(iw / 44))), groups = [];
       rows.forEach((r, i) => { const x0 = L + band * i + (band - bw * bars.length - gap * (bars.length - 1)) / 2, g = s("g", {}); groups.push(g); svg.append(g);
         r.bars.forEach((v, j) => { if (v == null) return; g.append(s("path", { d: Math.abs(Y(v) - y0) < .5 ? `M${x0 + j * (bw + gap)} ${y0 - .5}h${bw}v1h-${bw}Z` : topBar(x0 + j * (bw + gap), y0, Y(v), bw), fill: bars[j].color })); });
         (r.dots || []).forEach((v, j) => { if (v != null) g.append(s("circle", { cx: L + band * (i + .5), cy: Y(v), r: 4.5, fill: dots[j].color, stroke: "var(--surface)", "stroke-width": 2 })); });
         if (i % skip === 0) svg.append(s("text", { x: L + band * (i + .5), y: height - 7, "text-anchor": "middle" }, r.short || r.name)); });
       svg.append(s("line", { x1: L, x2: W - R, y1: y0, y2: y0, stroke: "var(--axis)" })); let at = 0;
+      for (const m of marks) { const x = L + band * m.at, left = x > L + iw * .62; svg.append(s("line", { x1: x, x2: x, y1: T, y2: T + ih, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }), s("text", { x: x + (left ? -7 : 7), y: T + 11, "text-anchor": left ? "end" : "start", class: "strong" }, m.label)); }
       const off = () => { groups.forEach(g => g.removeAttribute("opacity")); t.hide(); }, go = i => { at = Math.max(0, Math.min(rows.length - 1, i)); groups.forEach((g, j) => j === at ? g.removeAttribute("opacity") : g.setAttribute("opacity", .45)); const r = rows[at], top = Math.min(...[...r.bars, ...(r.dots || [])].filter(v => v != null).map(Y)); t.show(L + band * (at + .5) + bw, top + 30, r.name, [...bars.map((q, j) => ({ color: q.color, value: fmt(r.bars[j]), name: q.name })), ...dots.map((q, j) => ({ color: q.color, value: fmt(r.dots[j]), name: q.name }))]); };
       wire(t.plot, e => { const i = Math.floor((e.clientX - t.plot.getBoundingClientRect().left - L) / band); i >= 0 && i < rows.length ? go(i) : off(); }, off, k => go(at + k));
     } });

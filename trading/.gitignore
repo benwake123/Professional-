@@ -1,14 +1,15 @@
-.venv/
+# made on this computer; nothing below belongs in the repository (a leading slash means: only in this folder, not optedge/data)
+/.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-# market data and generated artifacts are rebuilt by scripts
-data/
+# market data, rebuilt by research/get_data.py and research/get_round2.py
+/data/
 *.parquet
+*.pkl
 *.db
-# never commit broker credentials
+# broker keys, settings, trades
+/secrets/
+/state/
 .env
 *.env
-secrets/
-# live settings and trade journal
-state/

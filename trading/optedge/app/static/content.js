@@ -1,42 +1,54 @@
-// Words for the "How it works" page. Every number comes from the research scripts named in README.md.
+// Words for the "How it works" page. Every number comes from the research scripts, see reports/RESEARCH.md.
 export const STEPS = [
-  ["Read the market", "Shortly before the close it puts SPY and QQQ into one of five states, using three readings: price against its 200-day average, the last five days against a normal week, and short-term fear (VIX) against three-month fear (VIX3M)."],
-  ["Match a trade to the state", "Fresh panic and dips in an uptrend get a full-size bullish trade. Old stress and calm uptrends get half size. A downtrend without fresh panic gets nothing."],
-  ["Pick the exact contracts", "Black–Scholes turns the live quotes into volatilities and deltas, and the contracts closest to the tested deltas are chosen, 11 to 20 days from expiry. Every trade has a fixed worst case."],
-  ["Estimate the odds", "A simulation replays what followed every market day since 1990, giving more weight to days that looked like today, and re-prices the trade each time. That gives the chance of profit on each card."],
-  ["Get out within a week", "Nothing is sold before day 3. On days 3 and 4 a Markov decision process compares taking the result now with waiting one more day. Everything is closed on day 5."],
-  ["Size it", "Each full-size trade can lose a fixed share of the account, and all open trades together at most twelve times that. The odds page shows what each setting does to a year."]];
+  ["Read the market", "At 3:45 pm New York time it takes the prices of SPY, QQQ and the VIX and turns them into 43 readings: trend, recent moves, fear and the calendar."],
+  ["Let five models vote", "Each has studied every trading day since 1990 and what a one-week call earned after it. They are retrained every January and never see the year they are used in. Together they give a score: 0.80 means today looks better for calls than 80% of the last three years."],
+  ["Pick the side", "From 0.50 up it buys a call about three weeks out: double size from 0.67, triple from 0.80. Below 0.50 it sells a small put spread far under the market that expires next week."],
+  ["Pick the contract", "Black–Scholes turns the live quotes into volatilities and deltas. The call has a delta of 0.20. The spread sells a 0.10 put and buys a 0.03 put, so the worst case is fixed."],
+  ["Replay it", "The exact contract is replayed after the 1,000 past days that looked most like today and re-priced day by day. That gives the odds you see on the card."],
+  ["Set the size", "Each trade is a set share of the account. As the account grows, trades get bigger, and up to five of each kind can be open in each ETF."],
+  ["Get out by the rules", "Once a day, near the close, every open trade is checked against its take profit, its stop and its time limit. Whatever comes first closes it."]];
+
+export const RULES = { head: ["", "Calls", "Put spreads"], rows: [
+  ["When", "Score 0.50 or higher", "Score under 0.50"],
+  ["Trade", "Buy a 20-delta call", "Sell a 10-delta put, buy a 3-delta put"],
+  ["Expiry", "The Friday nearest to 21 days", "Next week’s Friday"],
+  ["Size, standard level", "0.75% of the account, twice that from 0.67, three times from 0.80", "8% of the account as margin, 40% at most in all"],
+  ["Take profit", "+50% of the premium", "90% of the credit kept"],
+  ["Stop", "−60% of the premium", "A loss of twice the credit"],
+  ["Time limit", "5 trading days", "Expiry, 5 to 9 trading days"],
+  ["How many", "One new trade a day per ETF, five open", "One new trade a day per ETF, five open"]] };
 
 export const MODELS = [
+  ["Machine learning", "In charge", "Two boosted-tree models, a forest of random trees, ridge and logistic regression pick the side and the size. Of 200 filters with the same ups and downs on the wrong dates, none did as well."],
   ["Black–Scholes", "In use", "Implied volatility, deltas, and the value of every leg."],
-  ["Numerical simulation", "In use", "The odds on each trade card and the yearly odds. When it said 73%, about 72% of trades won."],
-  ["Markov decision processes", "In use", "One decides when to exit. Another found the best possible bet sizes for doubling the account, shown on the odds page."],
-  ["Moving averages", "In use, as a filter", "Being above the 200-day average alone beat always holding by 0.04% a week, which is nothing. It only helps to tell dips from downtrends."],
+  ["Numerical simulation", "In use", "Look-alike days for the odds on each trade, 20,000 reshuffled years for the odds page."],
+  ["Moving averages", "In use, as readings", "Distance from the 20, 50 and 200-day averages are three of the 43 readings. On their own they were not enough to trade on."],
+  ["Markov decision process", "Tested, off", "It solved for the best moment to sell. On real quotes from 2011 to 2022 its return for the risk was 0.69 to 1.00, against 1.07 for the simple take profit and stop."],
   ["Heston and Bates stochastic volatility", "Tested, off", "Fitted to 10,470 daily option surfaces with a typical error of 0.67 volatility points. Good at describing prices, no help in predicting them."],
-  ["GARCH and HAR volatility forecasts", "Tested, off", "They forecast volatility well (0.80 to 0.84 correlation), but option prices already include it."],
-  ["Statistical factor models", "Tested, off", "Stocks stretched away from their market and sector factors bounced by 0.5% in panics, too little to pay option costs."],
-  ["Machine learning", "Tested, off", "Ridge regression, boosted trees and a neural network on about 100 features. Correlation with what happened next: −0.002 for SPY, QQQ and IWM, 0.000 for single stocks."]];
+  ["GARCH and HAR volatility forecasts", "Tested, off", "They forecast volatility well (correlation 0.80 to 0.84), but option prices already include it."],
+  ["Statistical factor models", "Tested, off", "Stocks stretched away from their market and sector factors bounced by 0.5% in panics, too little to pay option costs."]];
 
 export const TESTED = [
+  ["Put spreads without a stop", "They win 95% of the time instead of 86% and earn about the same, but the worst day cost 37% of the account instead of 12%"],
+  ["The same calls on IWM", "+2% per trade against +13% on SPY and QQQ"],
+  ["Buying puts when the filter is bearish", "Lost money in every period"],
+  ["Call spreads instead of single calls", "Return for the risk 0.3 to 0.7 instead of 0.9"],
+  ["Selling a put to pay for the call", "Return for the risk 0.4 to 0.6 instead of 0.9"],
+  ["Put spreads closer to the market", "No more profit, and the worst fall grew from 65% to 90%"],
+  ["Calls about a month out", "+8% per trade against +13% for three weeks"],
+  ["Holding winners for at least three days", "61% a year instead of 68%, with a worst fall of 60% instead of 40%"],
+  ["Training on the last ten years only", "Return for the risk 0.85 instead of 0.90"],
   ["Buying straddles and strangles", "Lost 5% to 22% of the money at risk per trade"],
-  ["Iron condors and iron flies", "Lost 5% to 11% per trade after spreads"],
-  ["Buying puts", "Lost 6% to 23% per trade"],
+  ["Iron condors and iron flies", "Lost 5% to 11% per trade after costs"],
   ["Calendars and butterflies", "Calendars lost 2% to 19% per trade in every period"],
-  ["Selling premium only when it looks rich", "No pattern: as bad when rich as when cheap"],
-  ["Weekend time decay", "Fridays were no better than other days"],
-  ["Holding weekly options to expiry", "Calls did a little better than zero but not reliably; everything else lost"],
   ["Month-end, options-expiry and Fed-day effects", "Strong before 2008, gone or reversed since"],
-  ["Breakouts, momentum, golden cross", "Between −0.1% and +0.2% a week against simply holding"],
-  ["Volatility of one ETF against another", "Lost 5% to 12% per trade"],
-  ["Options on about 1,600 single stocks", "Near zero at mid prices, −5% to −22% after spreads"],
-  ["Dips in sector ETFs", "+0.12% a week, too small to trade"],
-  ["Betting on declines in a downtrend", "Worked after 2008, failed from 1990 to 2007"],
-  ["Waiting for fear to peak before buying", "Worse than buying straight away"],
-  ["A blend of the 225 best structures", "Sharpe 0.61 with hindsight, 0.28 to 0.39 on years left out"]];
+  ["Options on about 1,600 single stocks", "Near zero at mid prices, −5% to −22% after costs"],
+  ["Neural network and boosted trees on the direction of the market", "Correlation with what happened next: about zero"]];
 
 export const LIMITS = [
-  "The backtest uses end-of-day quotes and assumes you buy at the ask and sell at the bid. Real fills on fast days can be worse.",
-  "A crash like autumn 2008 would hurt. At 4% risk the account would have lost about 44% in two months, estimated from the index and the VIX because there are almost no option quotes from that time.",
-  "Spreads up to 2022 are set to what they were in 2021 and 2022, because that is what trading costs now.",
-  "Everything here makes money when the market rises. It is a smarter way of being long, not a hedge.",
-  "The unseen test has now been used. The only clean test left is trading it forward on paper, which is what the built-in account records."];
+  ["It is a leveraged bet on rising markets.", "From 2023 to 2025 it moved about 2.2 times as much as the index, and earned about what that much index would have earned. If stocks fall for months, it loses."],
+  ["A sudden crash hurts most.", "Stops are checked once a day, so a gap goes straight through them. A repeat of October 1987 would cost an account at the standard level about half its value."],
+  ["Most profit comes from a few strong years.", "Long stretches of going nowhere or down are normal. At the standard level the tested account was more than 20% below its best value on one day in four."],
+  ["The tests assume the quoted prices.", "They buy at the ask, sell at the bid and use end-of-day quotes. With spreads twice as wide, the yearly return falls from 68% to 41%."],
+  ["The past was searched.", "Many ideas were tried and the best ones kept, which flatters 1997 to 2022. The years after 2022 are the honest test, and they are only four."],
+  ["Small accounts cannot follow it.", "Below about $10,000 one contract is too big a share of the account. In the test a $5,000 account lost money while larger ones grew."]];

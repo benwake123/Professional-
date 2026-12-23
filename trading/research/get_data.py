@@ -3,6 +3,7 @@
     python research/get_data.py
 
 Safe to run again: finished files are kept and checked. The dashboard does not need any of this.
+Then run get_round2.py for the rest of the data and run_round2.py for the final strategy.
 
   option chains 2008-2025   github.com/lambdaclass/options_portfolio_backtester, release data-v1 (checked by SHA-256)
   daily prices              Yahoo Finance

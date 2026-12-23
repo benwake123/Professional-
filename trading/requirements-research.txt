@@ -1,0 +1,8 @@
+# For the research scripts and the tests, on top of what the program needs.
+-r requirements.txt
+duckdb==2.0.1
+joblib==1.6.0
+scipy==1.18.1
+statsmodels==0.15.0
+torch==2.16.0
+pytest==9.2.0

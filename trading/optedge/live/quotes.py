@@ -1,24 +1,27 @@
-"""Live market data.
+"""Live market data from Yahoo (free, about 15 minutes behind during the day).
 
-Daily prices and option chains come from Yahoo (free, about 15 minutes behind during the day).
 Everything is checked before it is used: a wrong number here would become a wrong trade.
 """
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ..models.smiles import SLOTS
+from ..filter.history import COLS, YAHOO, load
+from ..rules import SYMS
 from .clock import ET
 
-ETFS = ("SPY", "QQQ")
-YAHOO = {"SPY": "SPY", "QQQ": "QQQ", "VIX": "^VIX", "VIX3M": "^VIX3M", "RATE": "^IRX"}
+TICKERS = {**YAHOO, "SKEW": "^SKEW"}
+NAME = {"SPX": "S&P 500", "NDX": "Nasdaq-100"}
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+history = load                                                     # the long history: (path, last finished session) -> table
 
 
 class QuoteError(RuntimeError):
@@ -26,33 +29,35 @@ class QuoteError(RuntimeError):
 
 
 @dataclass
-class Daily:
-    close: pd.DataFrame                 # one row per session, columns SPY QQQ VIX VIX3M, last row = `session`
-    rate: float                         # 3-month Treasury rate, continuous
+class Prices:
+    """The last weeks of daily bars. The newest row is `session`; while the market is open it holds the latest prices."""
+    table: pd.DataFrame                 # sym, date, open, high, low, close
     session: date
     asof: datetime                      # time of the newest ETF price
     warnings: list[str] = field(default_factory=list)
 
+    def bar(self, sym: str) -> pd.Series: return self.table[self.table.sym == sym].iloc[-1]
+
 
 @dataclass
-class ChainSnapshot:
+class Chain:
     sym: str
     session: date
     spot: float
     asof: datetime
-    table: pd.DataFrame                 # expiry, dte, k, cp, bid, ask, oi, vol, symbol
+    table: pd.DataFrame                 # expiry, days, k, cp, bid, ask, mid, symbol
+    listed: list[date]
     source: str = "Yahoo"
+    live: bool = True                   # real bids and asks; False = rebuilt from the last trades: fine to look at, never to trade on
 
 
 def _retry(fn, tries: int = 3):
-    import time
     for i in range(tries):
         try:
             return fn()
         except Exception as e:           # network libraries raise many types; the last one is reported
-            err = e
-            time.sleep(.6 * (i + 1))
-    raise QuoteError(f"Yahoo did not answer ({type(err).__name__}). Try again in a minute.") from err
+            err = e; time.sleep(.6 * (i + 1))
+    raise QuoteError(f"Yahoo did not answer ({type(err).__name__}). Trying again shortly.") from err
 
 
 def _when(x) -> datetime:
@@ -60,89 +65,80 @@ def _when(x) -> datetime:
     return pd.Timestamp(x).tz_convert(ET).to_pydatetime() if isinstance(x, pd.Timestamp) else datetime.fromtimestamp(int(x), ET)
 
 
-def last_trade(sym: str) -> tuple[float, datetime]:
+def _bars(key: str, period: str) -> tuple[pd.DataFrame, float, datetime]:
     import yfinance as yf
-    t = yf.Ticker(YAHOO.get(sym, sym))
-    t.history(period="5d", auto_adjust=False)
-    m = t.history_metadata
-    return float(m["regularMarketPrice"]), _when(m["regularMarketTime"])
+    t = yf.Ticker(TICKERS[key]); d = t.history(period=period, auto_adjust=False)[["Open", "High", "Low", "Close"]]; m = t.history_metadata; d.columns = COLS; d.index = pd.DatetimeIndex(d.index).tz_localize(None).normalize(); return d, float(m["regularMarketPrice"]), _when(m["regularMarketTime"])
 
 
-def daily(session: date) -> Daily:
-    """Two years of closes ending with `session`; during the day the last row holds the latest price."""
+def latest(session: date, since: date) -> Prices:
+    """Daily bars from `since` to the newest price, for everything the filter reads."""
+    gap = (session - since).days; period = "1mo" if gap < 20 else "1y" if gap < 340 else "max"
+    with ThreadPoolExecutor(len(TICKERS)) as ex: got = dict(zip(TICKERS, ex.map(lambda k: _retry(lambda: _bars(k, period)), TICKERS)))
+    return check({k: v[0] for k, v in got.items()}, {k: v[1:] for k, v in got.items()}, session)
+
+
+def check(bars: dict[str, pd.DataFrame], last: dict[str, tuple[float, datetime]], session: date) -> Prices:
+    """Put the newest price into the row of `session` and refuse anything stale or implausible."""
+    day, warn, out = pd.Timestamp(session), [], []
+    for s, d in bars.items():
+        d = d[d.index <= day].copy(); px, ts = last[s]; new = ts.date() == session and np.isfinite(px) and px > 0
+        if new:
+            row = d.loc[day] if day in d.index else pd.Series(px, COLS); f = lambda v: v if np.isfinite(v) else px; o, h, l = f(row.open), f(row.high), f(row.low); d.loc[day] = [o, max(h, px, o), min(l, px, o), px]
+        d = d.dropna(subset=["close"]).sort_index(); have = day in d.index
+        if not have and s in (*SYMS, *NAME): raise QuoteError(f"No {NAME.get(s, s)} price for {session:%a %b %-d} yet. Trying again shortly.")
+        if not have and s in ("VIX", "VXN", "VIX3M"):
+            if len(d) == 0 or (day - d.index[-1]).days > 6: raise QuoteError(f"{s} has been missing for days, so the filter cannot be trusted.")
+            warn.append(f"No {s} value for {session:%b %-d} yet, so the last one is used."); d.loc[day] = [d.close.iloc[-1]] * 4
+        if have and new and s == "VIX" and (last["SPY"][1] - ts).total_seconds() > 2700 and last["SPY"][1].hour < 16: warn.append(f"The VIX value is from {ts:%-I:%M %p}, so it may be out of date.")
+        if s in (*SYMS, *NAME) and len(d) > 1 and abs(np.log(d.close.iloc[-1] / d.close.iloc[-2])) > .15: raise QuoteError(f"The {NAME.get(s, s)} price ({d.close.iloc[-1]:,.2f}) is more than 15% away from the previous close. Not trading on it.")
+        out.append(d.rename_axis("date").reset_index().assign(sym=s))
+    t = pd.concat(out, ignore_index=True)[["sym", "date", *COLS]]; g = {s: x.close.to_numpy() for s, x in t.groupby("sym")}
+    for e, i in (("SPY", "SPX"), ("QQQ", "NDX")):
+        if min(len(g[e]), len(g[i])) > 1 and abs(np.log(g[e][-1] / g[e][-2]) - np.log(g[i][-1] / g[i][-2])) > .015: raise QuoteError(f"{e} and the {NAME[i]} disagree about today's move, so one of the prices is wrong. Trying again shortly.")
+    v, w = g["VIX"][-1], g["VIX3M"][-1]
+    if not (5 < v < 150 and 5 < w < 150 and .5 < v / w < 2.5): raise QuoteError(f"VIX {v:.1f} and VIX3M {w:.1f} look wrong. Not trading on them.")
+    return Prices(t, session, min(last[s][1] for s in SYMS), warn)
+
+
+def chain(sym: str, session: date, choose) -> Chain:
+    """Quotes for the expiries picked by `choose(listed)`."""
     import yfinance as yf
-    raw = _retry(lambda: yf.download(list(YAHOO.values()), period="2y", interval="1d", auto_adjust=False, group_by="ticker", threads=True, progress=False))
-    C = pd.DataFrame({k: raw[t]["Close"] for k, t in YAHOO.items()}).sort_index()
-    C.index = pd.DatetimeIndex(C.index).tz_localize(None).normalize()
-    with ThreadPoolExecutor(4) as ex:
-        last = dict(zip(("SPY", "QQQ", "VIX", "VIX3M"), ex.map(lambda s: _retry(lambda: last_trade(s)), ("SPY", "QQQ", "VIX", "VIX3M"))))
-    return check_daily(C, last, session)
+    listed = _retry(lambda: [date.fromisoformat(x) for x in yf.Ticker(sym).options]); want = sorted(set(choose(listed)))
+    if not want: raise QuoteError(f"Yahoo lists no {sym} options with a usable expiry.")
+    with ThreadPoolExecutor(6) as ex: got = list(ex.map(lambda e: _retry(lambda: yf.Ticker(sym).option_chain(e.isoformat())), want))
+    raw = pd.concat([pd.DataFrame({"expiry": e, "days": (e - session).days, "k": d.strike.astype(float), "cp": cp, "bid": d.bid.astype(float), "ask": d.ask.astype(float), "symbol": d.contractSymbol, "last": d.lastPrice.astype(float), "traded": pd.to_datetime(d.lastTradeDate, utc=True).dt.tz_convert(ET).dt.date}) for e, o in zip(want, got) for cp, d in ((1, o.calls), (-1, o.puts))], ignore_index=True)
+    u = got[0].underlying; spot, asof = float(u["regularMarketPrice"]), _when(u["regularMarketTime"])
+    if blank(raw, spot): return Chain(sym, session, spot, asof, by_trades(raw, session), listed, "last trades", False)
+    return Chain(sym, session, spot, asof, clean(raw), listed)
 
 
-def check_daily(C: pd.DataFrame, last: dict, session: date) -> Daily:
-    """Merge the newest prices into the daily table and refuse anything stale or implausible."""
-    day, warn = pd.Timestamp(session), []
-    for s, (px, ts) in last.items():
-        if ts.date() == session and np.isfinite(px) and px > 0:
-            C.loc[day, s] = px
-    C = C.sort_index()
-    C = C[C.index <= day]
-    C = C[C.SPY.notna() | (C.index == day)]
-    for s in ETFS:
-        if day not in C.index or not np.isfinite(C.at[day, s]):
-            raise QuoteError(f"No {s} price for {session:%a %b %-d} yet. Try again in a few minutes.")
-        if abs(np.log(C[s].iloc[-1] / C[s].dropna().iloc[-2])) > .15:
-            raise QuoteError(f"The {s} price ({C[s].iloc[-1]:.2f}) is more than 15% away from the previous close. Not trading on it.")
-        if C[s].notna().sum() < 220:
-            raise QuoteError(f"Not enough {s} price history to compute the 200-day average.")
-    for s in ("VIX", "VIX3M"):
-        if not np.isfinite(C.at[day, s]):
-            warn.append(f"No {s} value for {session:%b %-d} yet; using the previous close.")
-        if C[s].iloc[-4:].notna().sum() == 0:
-            raise QuoteError(f"{s} has been missing for several days, so the market state cannot be computed.")
-    v = C[["VIX", "VIX3M"]].ffill().iloc[-1]
-    if not (5 < v.VIX < 150 and 5 < v.VIX3M < 150 and .5 < v.VIX / v.VIX3M < 2.2):
-        raise QuoteError(f"VIX {v.VIX:.1f} and VIX3M {v.VIX3M:.1f} look wrong. Not trading on them.")
-    r = C.RATE.dropna() if "RATE" in C else pd.Series(dtype=float)
-    rate = float(np.log1p(r.iloc[-1] / 100)) if len(r) and 0 <= r.iloc[-1] < 20 else .04
-    return Daily(C[["SPY", "QQQ", "VIX", "VIX3M"]], rate, session, min(last[s][1] for s in ETFS), warn)
+def blank(raw: pd.DataFrame, spot: float) -> bool:
+    """Yahoo wipes bids and asks around midnight, contract by contract. True when an expiry has lost many of those near the price."""
+    near = raw[(raw.k / spot - 1).abs() < .04]; return near.empty or bool((near.ask.gt(0).groupby(near.expiry).mean() < .7).any())
 
 
-def pick_expiries(available: list[date], session: date) -> dict[int, date]:
-    """Expiry used for each maturity slot (the traded one is slot 2: 11-20 days, nearest 14)."""
-    out = {}
-    for i, (target, lo, hi) in enumerate(SLOTS):
-        c = sorted(e for e in available if lo <= (e - session).days <= hi)
-        if c:
-            out[i] = min(c, key=lambda e: abs((e - session).days - target))
-    return out
+def by_trades(raw: pd.DataFrame, session: date) -> pd.DataFrame:
+    """The last price paid in this session with a typical spread around it."""
+    t = raw[(raw.traded == session) & (raw["last"] > 0)].copy(); h = np.maximum(.01, .015 * t["last"]); t["bid"], t["ask"] = (t["last"] - h).clip(lower=0).round(3), (t["last"] + h).round(3); return clean(t)
 
 
-def yahoo_chain(sym: str, session: date, also: set[date] = frozenset()) -> ChainSnapshot:
-    """The expiries the model needs, plus `also`: the expiries of trades that are still open."""
-    import yfinance as yf
-    t = yf.Ticker(sym)
-    exps = _retry(lambda: [date.fromisoformat(x) for x in t.options])
-    want = sorted(set(pick_expiries(exps, session).values()) | (set(also) & set(exps)))
-    if not want:
-        raise QuoteError(f"Yahoo lists no {sym} options with a usable expiry.")
-    with ThreadPoolExecutor(5) as ex:
-        got = list(ex.map(lambda e: _retry(lambda: yf.Ticker(sym).option_chain(e.isoformat())), want))
-    parts = []
-    for e, o in zip(want, got):
-        for cp, d in ((1, o.calls), (-1, o.puts)):
-            parts.append(pd.DataFrame({"expiry": e, "dte": (e - session).days, "k": d.strike.astype(float), "cp": cp, "bid": d.bid.astype(float), "ask": d.ask.astype(float),
-                                       "oi": d.openInterest.fillna(0).astype(int), "vol": d.volume.fillna(0).astype(int), "symbol": d.contractSymbol}))
-    u = got[0].underlying
-    return ChainSnapshot(sym, session, float(u["regularMarketPrice"]), _when(u["regularMarketTime"]), clean(pd.concat(parts, ignore_index=True)))
+def keep(c: Chain, path: Path) -> None:
+    """Remember good quotes, so that the night can be spent on the closing ones."""
+    path.parent.mkdir(parents=True, exist_ok=True); c.table.assign(session=c.session.isoformat(), spot=c.spot, at=c.asof.isoformat()).to_parquet(path)
+
+
+def kept(sym: str, session: date, path: Path, need: set[date]) -> Chain | None:
+    """The remembered quotes, if they are from this session and cover the expiries in `need`."""
+    try: d = pd.read_parquet(path)
+    except (OSError, ValueError): return None
+    d["expiry"] = pd.to_datetime(d.expiry).dt.date; have = set(d.expiry)
+    if d.empty or d.session.iloc[0] != session.isoformat() or not need <= have: return None
+    return Chain(sym, session, float(d.spot.iloc[0]), datetime.fromisoformat(d["at"].iloc[0]), d.drop(columns=["session", "spot", "at"]), sorted(have), "Yahoo, saved at the close")
 
 
 def clean(d: pd.DataFrame) -> pd.DataFrame:
     """Keep the quotes the backtest would have kept: a real ask, and never a crossed market."""
-    d = d[(d.ask > 0) & (d.bid >= 0) & (d.ask >= d.bid)].copy()
-    d["mid"] = .5 * (d.bid + d.ask)
-    return d.sort_values(["expiry", "k", "cp"]).reset_index(drop=True)
+    d = d.loc[(d.ask > 0) & (d.bid >= 0) & (d.ask >= d.bid), ["expiry", "days", "k", "cp", "bid", "ask", "symbol"]].copy(); d["mid"] = .5 * (d.bid + d.ask); return d.sort_values(["expiry", "k", "cp"]).reset_index(drop=True)
 
 
-def occ_symbol(root: str, expiry: date, cp: int, strike: float) -> str:
-    return f"{root}{expiry:%y%m%d}{'C' if cp > 0 else 'P'}{round(strike * 1000):08d}"
+def occ_symbol(root: str, expiry: date, cp: int, strike: float) -> str: return f"{root}{expiry:%y%m%d}{'C' if cp > 0 else 'P'}{round(strike * 1000):08d}"

@@ -1,4 +1,4 @@
-"""Everything the live system remembers, in one SQLite file (state/optedge.db): settings, trades, daily account value, signals and a log."""
+"""Everything the live system remembers, in one SQLite file (state/journal.db): settings, trades, daily account value, signals and a log."""
 from __future__ import annotations
 
 import json
@@ -12,17 +12,17 @@ from .clock import ET
 SCHEMA = """
 create table if not exists settings (key text primary key, value text not null);
 create table if not exists trades (
-  id integer primary key autoincrement, account text not null, sym text not null, state text not null, struct text not null,
+  id integer primary key autoincrement, account text not null, sym text not null, engine text not null, score real,
   status text not null,                         -- opening, open, closing, closed, void
   opened text not null, opened_at text not null, closed text, closed_at text,
-  contracts integer not null, entry real not null, maxloss real not null,   -- per share, after fees
+  contracts integer not null, entry real not null, maxloss real not null, unit real not null,   -- per share, after fees
   exit real, pnl real, reason text, data text not null);
 create table if not exists equity (account text not null, day text not null, value real not null, primary key (account, day));
-create table if not exists signals (session text not null, sym text not null, state text not null, action text not null, data text not null, primary key (session, sym));
+create table if not exists signals (session text not null, sym text not null, engine text not null, score real not null, action text not null, data text not null, primary key (session, sym));
 create table if not exists log (id integer primary key autoincrement, at text not null, level text not null, text text not null);
 """
-DEFAULTS = {"account": "builtin", "start": 100_000.0, "risk": .04, "auto": False, "brake": False}
-COLS = ("account", "sym", "state", "struct", "status", "opened", "opened_at", "closed", "closed_at", "contracts", "entry", "maxloss", "exit", "pnl", "reason")
+DEFAULTS = {"account": "builtin", "start": 100_000.0, "level": "standard", "auto": True, "min_hold": 1}
+COLS = ("account", "sym", "engine", "score", "status", "opened", "opened_at", "closed", "closed_at", "contracts", "entry", "maxloss", "unit", "exit", "pnl", "reason")
 
 
 def now() -> str:
@@ -91,9 +91,9 @@ class Journal:
         with self._db() as db:
             return [{"d": r["day"], "v": r["value"]} for r in db.execute("select day, value from equity where account = ? order by day", (account,))]
 
-    def save_signal(self, session: str, sym: str, state: str, action: str, data: dict) -> None:
+    def save_signal(self, session: str, sym: str, engine: str, score: float, action: str, data: dict) -> None:
         with self._db() as db:
-            db.execute("insert into signals values (?, ?, ?, ?, ?) on conflict(session, sym) do update set state = excluded.state, action = excluded.action, data = excluded.data", (session, sym, state, action, json.dumps(data)))
+            db.execute("insert into signals values (?, ?, ?, ?, ?, ?) on conflict(session, sym) do update set engine = excluded.engine, score = excluded.score, action = excluded.action, data = excluded.data", (session, sym, engine, score, action, json.dumps(data)))
 
     def signals(self, n: int = 60) -> list[dict]:
         with self._db() as db:
