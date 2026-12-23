@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# market data and generated artifacts are rebuilt by scripts
+data/
+*.parquet
+*.db
+# never commit broker credentials
+.env
+*.env
+secrets/
+# live settings and trade journal
+state/
