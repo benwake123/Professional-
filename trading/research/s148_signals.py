@@ -1,0 +1,20 @@
+"""Screen of new signals for the calls. For each: result of the traded call by lower / middle / upper third of the signal, all entry days and Monday+Tuesday, both halves of 2011-2022.
+Everything is known at the close of the entry day; numbers published later in the evening (gamma and dark-pool file) are used one day late."""
+import time; from bench import *; from s145_tlt_smile import vol_index
+from scipy.stats import spearmanr
+if __name__ == "__main__":
+    t0 = time.time(); b = Bench(); D = b.D; cb = b.B.cb.reindex(D).ffill(limit=5); pct = lambda x, n=252: x.rolling(n, min_periods=100).rank(pct=True); z = pd.read_csv("data/r3_dix.csv", parse_dates=["date"]).set_index("date").reindex(D); spx = b.B.ohlc["SPX"].close.reindex(D); r = np.log(spx).diff(); rv21 = 100 * np.sqrt(252 * (r ** 2).rolling(21).mean()); g = lambda k: vol_index(k).reindex(D).ffill(limit=5)
+    A = pd.read_parquet("data/r3_assets.parquet"); A = A[A.date <= "2022-12-31"].pivot(index="date", columns="sym", values="adj_close").reindex(D); la = np.log(A); mk = pd.PeriodIndex(D, freq="M"); mtd = lambda s: la[s] - la[s].shift().groupby(mk).transform("first")
+    f3 = lambda y, m: pd.Timestamp(y, m, 1) + pd.Timedelta(days=(4 - pd.Timestamp(y, m, 1).dayofweek) % 7 + 14); T3 = pd.DatetimeIndex(sorted({f3(t.year, t.month) for t in D})); wk = pd.Series((D - T3[np.maximum(T3.searchsorted(D, side="right") - 1, 0)]).days // 7, D)      # full weeks since the last monthly expiry (third Friday)
+    S = {"gamma exposure (1 day late)": pct((z.gex / z.price ** 2).shift()), "gamma exposure, raw level": (z.gex / z.price ** 2).shift(), "dark-pool index (1 day late)": pct(z.dix.shift()), "dark-pool index, 5-day avg": pct(z.dix.rolling(5).mean().shift()), "implied correlation 1m": pct(g("COR1M")), "implied correlation 3m": pct(g("COR3M")), "COR1M - COR3M": pct(g("COR1M") - g("COR3M")), "VIX": pct(cb.vix), "VIX9D / VIX": cb.vix9d / cb.vix, "VIX / VIX3M": cb.vix / cb.vix3m, "VIX3M / VIX6M": cb.vix3m / g("VIX6M"), "VVIX": pct(cb.vvix), "VVIX / VIX": pct(cb.vvix / cb.vix), "SKEW (1 day late)": pct(cb["skew"].shift()), "implied - realized vol": pct(cb.vix - rv21), "realized / implied": pct(rv21 / cb.vix), "stocks - bonds this month": mtd("SPY") - mtd("TLT"), "bonds, last 5 days": la.TLT.diff(5), "bond vol VXTLT": pct(g("VXTLT")), "gold, last 20 days": la.GLD.diff(20), "dollar, last 20 days": la.UUP.diff(20), "junk bonds, last 5 days": la.HYG.diff(5)}
+    rows = []; res = {}
+    for s in ("SPY", "QQQ"):
+        V, R, X, ml, u, sc_ = b.results(s, True, CALL, 20, 21, "w3", (.5, .6)); res[s] = pd.Series(R[:, 4] / ml, D)
+        p = b.P[s, "call_20", "w3"]; S[f"call price / index, {s}"] = pct(p.maxloss / p.spot)
+    y = (res["SPY"] + res["QQQ"]) / 2; ok = y.notna() & (D >= "2011-01-03") & (D <= "2022-12-23"); mt = D.dayofweek <= 1
+    for k, x in S.items():
+        m = ok & x.notna().to_numpy(); 
+        if m.sum() < 800: continue
+        q = pd.qcut(x[m].rank(method="first"), 3, labels=[0, 1, 2]).astype(int); yy = y[m]; f = lambda c: [100 * yy[c & (q == j)].mean() for j in range(3)]; w = m[m].index.dayofweek <= 1; h1 = yy.index.year <= 2016; rho = lambda c: spearmanr(x[m][c], yy[c])[0]; n = m.sum(); rows.append((k, n, *f(np.ones(len(yy), bool)), rho(np.ones(len(yy), bool)), rho(np.ones(len(yy), bool)) * np.sqrt(n / 3), rho(h1), rho(~h1), *f(w)))
+    print(pd.DataFrame(rows, columns=["signal", "n", "low", "mid", "high", "rank corr", "t (overlap adj.)", "corr 11-16", "corr 17-22", "Mon+Tue low", "mid ", "high "]).round(2).to_string(index=False))
+    o = [(int(k), int((wk[ok] == k).sum()), 100 * y[ok & (wk == k)].mean(), 100 * y[ok & (wk == k) & (D.year <= 2016)].mean(), 100 * y[ok & (wk == k) & (D.year > 2016)].mean(), 100 * y[ok & (wk == k) & mt].mean()) for k in sorted(wk.unique())]; print("\nweek relative to the monthly expiry (0 = expiry Friday and the week after)"); print(pd.DataFrame(o, columns=["week", "n", "avg%", "11-16", "17-22", "Mon+Tue"]).round(1).to_string(index=False)); print(f"{time.time() - t0:.0f}s")

@@ -200,3 +200,63 @@ design years proves nothing by itself. Only the locked tests count: three years 
   On 2 to 3% of days the score lands on the other side of 0.50 and the other engine trades. This comes from the random draws inside the tree models.
 * The tests decide on the closing price, the live program at 3:45 pm. Trading a full day late did not hurt in either test, so 15 minutes should not matter.
 * Idle cash earned nothing in the tests, which makes them slightly too low. Tax is not included, which makes them too high.
+
+---
+
+# Third version: the same two engines, better timed, and a third one on bonds
+
+## Frozen specification (written 2026-12-23, before any result of these rules after 2022 was computed)
+
+**What changes against the second strategy.** The filter, the contracts of calls and put spreads, and their targets and stops stay as they are.
+
+| | Second strategy | Third version |
+|---|---|---|
+| Calls: when | any day with a score >= 0.50 | same score, but only on the first two sessions of a calendar week, and only if another session follows in that week |
+| Calls: how long | up to 5 sessions | up to 3 sessions, and never over a weekend (whichever comes first; at least one session) |
+| Calls: size | 1, 2 or 3 units by score (0.67, 0.80) | 2 units when 60/40 funds are short of stocks, else 1. Signal: 26 simulated 60/40 funds (S&P 500, IEF with dividends) that rebalance after 0 to 2.5 points of drift; their average distance from 60% is in the lowest third of the last 750 sessions (`optedge/filter/flows.py`) |
+| Put spreads | score < 0.50, any day | unchanged |
+| Bond calls | - | every month, three sessions before the last one: buy a 65-delta TLT call, Friday nearest to 16 days; sell at the last close of the month, or at +100% / -75% of the premium |
+| Bond puts | - | at the last close of a month in which the S&P 500 was ahead of TLT (with dividends) between the previous month-end and the 15th session: buy a 65-delta TLT put, Friday nearest to 16 days; sell five sessions later, or at +100% / -75% |
+
+| Level | Call, per unit | Spread margin per trade / all together | Bond call | Bond put |
+|---|---|---|---|---|
+| Careful | 1.0% | 5% / 25% | 5% | 2% |
+| Standard | 1.9% | 8% / 40% | 10% | 4% |
+| Aggressive | 3.0% | 10% / 50% | 15% | 6% |
+
+All options bought together may use at most 45% of the account. Decisions once a day at the close, full bid-ask spread paid both ways.
+
+**What development shows** (standard level, 1997-2022 data only):
+
+| | 2004-2010, model quotes | 2011-2022, real quotes |
+|---|---|---|
+| Second strategy | +42% a year, Sharpe 0.87, worst fall -46% | +68%, 1.25, -40% |
+| **Third version** | **+135%, 1.83, -40%** | **+116%, 1.84, -39%** |
+| Third version, everything one day late | +91%, 1.65, -53% | +101%, 1.85, -39% |
+| Third version, bond options 10% dearer and double their spread | +118%, 1.71, -40% | +110%, 1.78, -38% |
+| Third version without bond trades | +68%, 1.26, -43% | +74%, 1.44, -36% |
+
+TLT options are priced by a model in all of these years (VXTLT times the smile of January and February 2026, made 5% dearer), because no free history of real quotes exists before 2026.
+
+**How much was tried.** About 1,000 variants in 42 scripts (`research/s130` to `s171`), on top of the 840,000 near-copies of the second strategy. The rejected ideas are listed in RESEARCH.md.
+
+**What was already known about the test years.** They are not untouched:
+* 2023-2025 and 2026 were opened once each for the second strategy. Its results there are known, but not split by day of the week, by fund signal or by hold.
+* TLT was never looked at after 2022. But two blogs read before this test report that the month-end rise of TLT went on until 2026 on average, weak in 2023-2024 and strong in 2025,
+  and the blog behind the bond put probably used the same years. The paper behind the fund signal says its effect "strengthened" through 2025, without numbers.
+* The real quotes of 2026 were used for January and February only, for spreads and the smile, never for results. SPY calls and spreads of 2026 were once priced on real quotes, as an average, for the second strategy.
+
+**What I expect.** Half to two thirds of a selected Sharpe ratio usually survive: 0.9 to 1.2 instead of 1.84, which is about 35 to 65% a year at the standard level. Per trade: calls +6 to +10% of the
+premium (standard error about 4 points), bond calls about +8% (8), bond puts about +10% (15).
+
+**Tests, each run once, by one script (`research/s165_locked_tests.py`), both versions on the same data:**
+1. 2023-01-03 to 2025-12-23: real quotes for SPY and QQQ, TLT on the model.
+2. 2026-01-02 to 2026-12-21: every option on its own real closing quotes, chosen by the live program's code. SPY from 2 January, QQQ and TLT from 20 January, when the source begins.
+
+**Decision rules, fixed now.** Over both tests together:
+* The third version goes live only if its Sharpe ratio (standard level, daily results of both tests in a row) is above that of the second strategy. Otherwise the second strategy stays.
+* A new part stays only if it helped: the week rule, if calls bought by it made more per trade than calls with the old exits bought on the filter's other days; the double size, if double-size calls made
+  more per trade than the others; bond calls and bond puts, each if their average result after costs is above zero. A part that fails is taken out and nothing replaces it.
+* Passing is weak evidence (see the standard errors), failing as well. Everything is reported, whatever comes out.
+
+**Known flaw, same for both versions.** The stored scores of the last 14 sessions of 2026 have the sessions-left-in-the-month input too low (see above).

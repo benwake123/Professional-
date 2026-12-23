@@ -1,0 +1,13 @@
+"""Do the new signals add to the filter? The size of each call is multiplied by a simple function of the signal (no fitting: twice its yearly percentile, or 1.5 / 1 / 0.5 by thirds). Real quotes 2011-2022, whole account at equal risk, weekday rule on."""
+import time; from bench import *; from s145_tlt_smile import vol_index
+def signals(b):
+    D = b.D; cb = b.B.cb.reindex(D).ffill(limit=5); pct = lambda x, n=252: x.rolling(n, min_periods=100).rank(pct=True); z = pd.read_csv("data/r3_dix.csv", parse_dates=["date"]).set_index("date").reindex(D); g = lambda k: vol_index(k).reindex(D).ffill(limit=5); A = pd.read_parquet("data/r3_assets.parquet"); A = A[A.date <= "2022-12-31"].pivot(index="date", columns="sym", values="adj_close").reindex(D); la = np.log(A); mk = pd.PeriodIndex(D, freq="M"); mtd = lambda s: la[s] - la[s].shift().groupby(mk).transform("first")
+    S = {"gamma": 1 - pct((z.gex / z.price ** 2).shift()), "vvix": pct(cb.vvix), "corr3m": pct(g("COR3M")), "vix/vix3m": pct(cb.vix / cb.vix3m), "stocks<bonds": 1 - pct(mtd("SPY") - mtd("TLT")), "bonds 5d": pct(la.TLT.diff(5)), "vix": pct(cb.vix)}; F = pd.DataFrame(S); F["gamma+vvix"] = F[["gamma", "vvix"]].mean(axis=1); F["all six"] = F[["gamma", "vvix", "corr3m", "vix/vix3m", "stocks<bonds", "bonds 5d"]].mean(axis=1); F["without vol level"] = F[["gamma", "stocks<bonds", "bonds 5d"]].mean(axis=1); return F
+if __name__ == "__main__":
+    t0 = time.time(); b = Bench(); F = signals(b); early = lambda z, w: (z >= .5) & (w < 2); one = np.ones(len(b.D)); ERA.pop("M"); ERA["R"] = (True, "2011-10-03", "2022-12-23"); pc = lambda x: x.rolling(252, min_periods=100).rank(pct=True)
+    print("correlation of each signal with the filter's score:", {k: round(F[k].corr(pd.Series(b.sc["SPY"], b.D).where(lambda q: q >= 0)), 2) for k in F}); rows = [b.row("weekday rule only", lambda real: b.standard(real, call_on=early))]
+    for k in F:
+        q = pc(F[k]) if k in ("gamma+vvix", "all six", "without vol level") else F[k]; lin = np.nan_to_num((2 * q).to_numpy(), nan=1.); st_ = np.nan_to_num(np.select([q > 2 / 3, q > 1 / 3], [1.5, 1.], .5) * np.where(q.isna(), np.nan, 1), nan=1.)
+        rows.append(b.row(f"calls x 2 x {k}", lambda real: b.standard(real, call_on=early, call_units=lin))); rows.append(b.row(f"calls x 1.5/1/.5 {k}", lambda real: b.standard(real, call_on=early, call_units=st_)))
+        rows.append(b.row(f"   same, all score levels, Mon+Tue: {k}", lambda real: b.standard(real, call_on=lambda z, w: (w < 2) & ((z >= .5) | (q.to_numpy() > 2 / 3)), call_units=st_)))
+    show([{k: v for k, v in r.items()} for r in rows]); print(f"{time.time() - t0:.0f}s")
