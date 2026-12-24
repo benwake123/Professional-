@@ -101,6 +101,10 @@ _caffeine: subprocess.Popen | None = None
 
 
 def keep_awake(status: dict, run=subprocess.Popen) -> None:
-    """From ten minutes before the decision until just after the close, a Mac that is on does not fall asleep by itself."""
+    """From 25 minutes before the decision until just after the close, a Mac that is on does not fall asleep by itself.
+
+    A sleeping Mac wakes up for a few seconds about every quarter of an hour. On mains power -s then keeps it awake, even with the lid closed; on battery macOS ignores that.
+    """
     global _caffeine
-    if sys.platform == "darwin" and 0 < (status["next_decision"] - status["now"]).total_seconds() < 600 and (_caffeine is None or _caffeine.poll() is not None): _caffeine = run(["/usr/bin/caffeinate", "-i", "-t", "1800"])
+    left = (status["next_decision"] - status["now"]).total_seconds()
+    if sys.platform == "darwin" and -900 < left < 1500 and (_caffeine is None or _caffeine.poll() is not None): _caffeine = run(["/usr/bin/caffeinate", "-i", "-s", "-t", str(int(left) + 1200)])

@@ -12,7 +12,8 @@ START = date(2026, 6, 1)                           # a Monday
 
 
 class Market:
-    """Prices follow `path` (daily returns after START); before that a steady climb. Implied volatility is `iv`, spreads are `half` wide each side."""
+    """Prices follow `path` (daily returns after START); before that a steady climb. Implied volatility is `iv`, spreads are `half` wide each side. `late` = how the ETF has moved since the option quotes were made."""
+    late = 1.
 
     def __init__(self, path=(), iv=.18, half=.02, vix=16.):
         days, d = [], START
@@ -35,15 +36,15 @@ class Market:
         if self.fail: raise self.fail
         return Prices(self.table(session), session, self.now, [])
 
-    def quote(self, d, e, k, cp):
-        S = self.spot(d); T = max((e - d).days, .3) / 365; m = price_one(S, k, T, .04, 0., self.iv * (1 - .12 * np.log(k / S) / (self.iv * np.sqrt(T))), cp); m = max(m, cp * (S - k), .005); return max(round(m - self.half, 2), 0.), round(m + self.half, 2)      # American options never trade below intrinsic value
+    def quote(self, d, e, k, cp, late=1.):
+        S = self.spot(d) / late; T = max((e - d).days, .3) / 365; m = price_one(S, k, T, .04, 0., self.iv * (1 - .12 * np.log(k / S) / (self.iv * np.sqrt(T))), cp); m = max(m, cp * (S - k), .005); return max(round(m - self.half, 2), 0.), round(m + self.half, 2)      # American options never trade below intrinsic value
 
     def chain(self, sym, session, choose) -> Chain:
         S = self.spot(session); self.chained.append(sym); rows = []; listed = [e for e in self.listed if e >= session]
         for e in sorted(set(choose(listed))):
             w = max(4 * self.iv * np.sqrt((e - session).days / 365), .08)
             for k in np.arange(np.floor(S * (1 - w)), S * (1 + w) + 1):
-                for cp in (1, -1): b, a = self.quote(session, e, k, cp); rows.append((e, (e - session).days, float(k), cp, b, a, occ_symbol(sym, e, cp, k)))
+                for cp in (1, -1): b, a = self.quote(session, e, k, cp, self.late); rows.append((e, (e - session).days, float(k), cp, b, a, occ_symbol(sym, e, cp, k)))
         return Chain(sym, session, S, self.now, clean(pd.DataFrame(rows, columns=["expiry", "days", "k", "cp", "bid", "ask", "symbol"])), listed, live=sym not in self.off)
 
 
@@ -69,24 +70,43 @@ def parse(symbol): r, t = symbol[:-15], symbol[-15:]; return r, date(2000 + int(
 
 
 class FakeAlpaca:
-    """Fills an order when its limit reaches `fill_at` of the way from the middle to the worst price; `portion` of the quantity at a time."""
+    """Fills an order when its limit reaches `fill_at` of the way from the middle to the worst price; `portion` of the quantity at a time.
+    `off` = the real prices are that much worse than the quoted ones. `cut` = the connection breaks right after this order arrived."""
 
-    def __init__(self, market: Market, fill_at=0., portion=1., level=3, reject=None, equity=100_000.): self.m, self.fill_at, self.portion, self.level, self.reject, self.eq = market, fill_at, portion, level, reject, equity; self.orders, self.pos, self.sent, self.n = {}, {}, [], 0
-    def account(self): return {"number": "•••1234", "equity": self.eq, "cash": self.eq, "options_power": self.eq, "level": self.level, "blocked": False, "status": "ACTIVE"}
-    def quotes(self, symbols): return {s: self.m.quote(self.m.now.date(), parse(s)[1], parse(s)[3], parse(s)[2]) for s in symbols}
-    def held(self): return {s for s, q in self.pos.items() if q}
-    def order(self, oid): return dict(self.orders[oid])
+    def __init__(self, market: Market, fill_at=0., portion=1., level=3, reject=None, equity=100_000., off=0., cut=0): self.m, self.fill_at, self.portion, self.level, self.reject, self.eq, self.off, self.cut = market, fill_at, portion, level, reject, equity, off, cut; self.orders, self.pos, self.sent, self.n, self.down = {}, {}, [], 0, False
+
+    def _up(self):
+        from optedge.live.broker import Unreachable
+        if self.down: raise Unreachable("Could not reach Alpaca (Test).")
+
+    def account(self): self._up(); return {"number": "•••1234", "equity": self.eq, "cash": self.eq, "options_power": self.eq, "level": self.level, "blocked": False, "status": "ACTIVE"}
+    def price(self, sym, when=None): self._up(); return self.m.spot(self.m.now.date()) / (self.m.late if when else 1.)
+    def quotes(self, symbols): self._up(); return {s: self.m.quote(self.m.now.date(), parse(s)[1], parse(s)[3], parse(s)[2]) for s in symbols}
+    deals = {}                                        # what was paid for things that were closed directly at Alpaca
+    def paid(self, symbol, side, n, since): return self.deals.get((symbol, side))
+    def positions(self): self._up(); return {s: q for s, q in self.pos.items() if q}
+    def order(self, oid): self._up(); return dict(self.orders[oid])
+    def find(self, client_id): self._up(); return next((self.order(x["id"]) for x in self.sent if x["client_id"] == client_id), None)
 
     def submit(self, legs, contracts, net_debit, closing, client_id):
         from optedge.live.broker import BrokerError
+        self._up()
         if self.reject: raise BrokerError(self.reject)
         assert not any(o["status"] == "new" for o in self.orders.values()), "two orders alive at once"
         assert client_id not in {x["client_id"] for x in self.sent}, "client id used twice"
-        q = self.quotes([g["symbol"] for g in legs]); sign = -1 if closing else 1; mid = worst = 0.
-        for g in legs: b, a = q[g["symbol"]]; s = sign * g["side"] * g["qty"]; mid += s * (a + b) / 2; worst += s * (a if s > 0 else b)
-        self.n += 1; oid = f"o{self.n}"; need = mid + self.fill_at * (worst - mid); k = int(np.ceil(self.portion * contracts)) if net_debit >= round(need, 2) - 1e-9 else 0
-        for g in legs: self.pos[g["symbol"]] = self.pos.get(g["symbol"], 0) + sign * g["side"] * g["qty"] * k
-        self.orders[oid] = {"id": oid, "status": "filled" if k == contracts else "new", "filled": k, "price": net_debit if k else None}; self.sent.append({"client_id": client_id, "n": contracts, "limit": net_debit, "closing": closing, "id": oid}); return oid
+        q = self.quotes([g["symbol"] for g in legs]); sign = -1 if closing else 1; mid = worst = size = 0.
+        for g in legs: b, a = q[g["symbol"]]; s = sign * g["side"] * g["qty"]; mid += s * (a + b) / 2; worst += s * (a if s > 0 else b); size += g["qty"] * (a + b) / 2
+        for g in legs: assert not closing or g["side"] * self.pos.get(g["symbol"], 0) >= contracts * g["qty"], "position intent mismatch"
+        self.n += 1; oid = f"o{self.n}"; need = mid + self.fill_at * (worst - mid) + self.off * size; k = int(np.ceil(self.portion * contracts)) if net_debit >= round(need, 2) - 1e-9 else 0; self.sent.append({"client_id": client_id, "n": contracts, "limit": net_debit, "closing": closing, "id": oid, "legs": legs}); self.orders[oid] = {"id": oid, "status": "new", "filled": 0, "price": None}
+        if self.cut == self.n: self.down = True; self._up()
+        if k: self.fill(oid, k, round(need, 2) if self.off else net_debit)
+        return oid
+
+    def fill(self, oid, k, price):
+        o = next(x for x in self.sent if x["id"] == oid)
+        for g in o["legs"]: self.pos[g["symbol"]] = self.pos.get(g["symbol"], 0) + (-1 if o["closing"] else 1) * g["side"] * g["qty"] * k
+        self.orders[oid] = {"id": oid, "status": "filled" if k == o["n"] else "new", "filled": k, "price": price}
 
     def cancel(self, oid):
+        self._up()
         if self.orders[oid]["status"] == "new": self.orders[oid]["status"] = "canceled"

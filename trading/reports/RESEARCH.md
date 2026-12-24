@@ -225,10 +225,10 @@ Fees are 5 cents per contract (commission-free broker). Prices are scaled to tod
 1. **It is long the market.** In a long decline it can lose: −31% in 2001, −15% in 2008, −22% in 2022.
 2. **It can lose in a good year too.** In 2026 SPY gained 9% and QQQ 11%, and it lost 17%. If calls stay as dear as they are, more years can look like that.
 3. **It has not beaten the index at equal risk on unseen data.** From 2023 to 2026: +39% a year against +44%.
-4. **The unseen data is used up.** 2023 to 2026 have been opened for every part. Tuning further on them would only produce better-looking numbers. The one clean test left is trading forward on paper, which both practice accounts now do.
+4. **The unseen data is used up.** 2023 to 2026 have been opened for every part. Tuning further on them would only produce better-looking numbers. The one clean test left is trading forward on paper, which version 2 and the challenger now do.
 5. **The filter is weaker than it looked.** In 2023-2025 the lowest scores did well too. In 2026 the calls on its days lost 3.4% on average, those on all days 6.2%.
 6. **Stops are checked once a day.** A gap goes through them.
-7. **Alpaca is untested.** The order handling follows its documentation and passes against an imitation, but has not met the real service.
+7. **Alpaca has only been tried for two days.** On 23 and 24 December 2026 orders were filled at the real market price. Alpaca's free option quotes are off by up to 8 cents at random, so orders are priced with Yahoo's quotes, which are real but 15 minutes old, moved to the ETF's current price. On 17 options, each bought and sold once to see its real price, that was typically 2 cents off and at worst 6. A paper account does not show how large orders move the price.
 
 ## Repeat it
 

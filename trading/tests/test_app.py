@@ -69,7 +69,7 @@ def test_the_challenger_trades_by_itself_and_has_its_own_page_and_download(page)
     t0 = time.time()
     while not page.s.j.get("rival_done") and time.time() - t0 < 10: time.sleep(.05)
     r = page.get("/api/rival").json(); assert [(e["sym"], e["action"]) for e in r["entries"]] == [("TLT", "NONE"), ("QQQ", "DONE"), ("SPY", "DONE")] and len(r["exits"]) == 2 and r["closed"] == [] and r["summary"]["bondcalls"] == {"n": 0}
-    c = r["race"]; assert c["now"]["main"] == 1 and c["now"]["rival"] < 1 and c["winner"] is None and c["length"] == 250 and len(c["days"]) == len(c["main"]) == len(c["rival"]) and r["equity"] < r["start"] == 100_000
+    c = r["race"]; assert .99 < c["now"]["main"] < 1 and .99 < c["now"]["rival"] < 1 and len(r["twin"]["exits"]) == 2 and page.s.j.trades("builtin") == [] and c["winner"] is None and c["length"] == 250 and len(c["days"]) == len(c["main"]) == len(c["rival"]) and r["equity"] < r["start"] == 100_000
     mine, its = (page.get(f"/api/trades.csv{q}").text.splitlines() for q in ("", "?who=rival")); assert len(mine) == 1 and [x.split(",")[1:3] for x in its[1:]] == [["QQQ", "calls"], ["SPY", "spreads"]] and page.get("/api/plan").json()["exits"] == []
     assert page.post("/api/exit", {"id": r["exits"][0]["trade"]["id"]}).status_code == 409                    # it belongs to the challenger: nobody closes it by hand
 

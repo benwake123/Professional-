@@ -8,7 +8,7 @@ export const BLUE = [.20, .55, .93], ORANGE = [.91, .40, .14], GREEN = [.05, .74
 const TAU = Math.PI * 2, rgba = (c, a) => [c[0], c[1], c[2], a], tint = engine => engine === "calls" ? BLUE : ORANGE;
 /** From a result (share of premium or credit) to a height: +1 is the target, -1 the stop. A little more shows how far it went past. */
 export const height = (v, target, stop) => { const n = v >= 0 ? v / target : v / stop, a = Math.abs(n); return a <= 1 ? n : Math.sign(n) * (1 + .2 * (1 - Math.exp(-(a - 1) / .4))); };
-const side = p => p >= 0 ? BLUE : ORANGE;
+const side = p => p >= 0 ? BLUE : ORANGE, two = (x, goal) => (Math.abs(x - goal) < .001 ? goal : x).toFixed(2);      // once a dial has arrived it shows the exact number, rounded like everywhere else
 /** A smooth curve from b to c that knows its neighbours; k: how much it swings (1 = Catmull-Rom). */
 const curve = (a, b, c, d, t, k = 1) => { const u = t * t, v = u * t; return (2 * v - 3 * u + 1) * b + (v - 2 * u + t) * k * .5 * (c - a) + (3 * u - 2 * v) * c + (v - u) * k * .5 * (d - b); };
 
@@ -49,7 +49,7 @@ export class Mind {
   }
 
   lit(i) { return ease(clamp(this.show.inputs * 1.35 - this.node[i].order) / .35); }                 // readings switch on one after the other
-  voted(j) { return ease(clamp(this.show.votes * 1.9 - j * .18) / 1.1); }
+  voted(j) { return ease((this.show.votes * 1.9 - j * .18) / 1.1); }
 
   build() {
     const { lines: L, edges: E, dots: D, now, show, node, model, core } = this, m = model.length; L.clear(); E.clear(); D.clear(); const any = this.focus >= 0;
@@ -72,8 +72,8 @@ export class Mind {
 
   labels(out, fine) {
     if (!this.view) return; const { view, now, show, o } = this, wide = this.rx > 4.5, v = mix(.5, now.score[0], ease(show.score));
-    out.push({ id: "score", at: add3(o, add3(this.core, [0, .02, 0])), text: show.score > .02 ? v.toFixed(2) : "·", cls: "score", pri: 100, solid: true }, { id: "sym", at: add3(o, add3(this.core, [0, -.62, 0])), text: view.sym, cls: "sym", pri: 99, solid: true });
-    this.model.forEach((p, j) => out.push({ id: "m" + j, at: add3(o, add3(p, [0, j ? -.40 : .52, 0])), text: view.votes[j].name, value: this.voted(j) > .05 ? mix(.5, now.votes[j], this.voted(j)).toFixed(2) : "", cls: "model", pri: 90 - j, ay: j ? 0 : 1 }));
+    out.push({ id: "score", at: add3(o, add3(this.core, [0, .02, 0])), text: show.score > .02 ? two(v, view.score) : "·", cls: "score", pri: 100, solid: true }, { id: "sym", at: add3(o, add3(this.core, [0, -.62, 0])), text: view.sym, cls: "sym", pri: 99, solid: true });
+    this.model.forEach((p, j) => out.push({ id: "m" + j, at: add3(o, add3(p, [0, j ? -.40 : .52, 0])), text: view.votes[j].name, value: this.voted(j) > .05 ? two(mix(.5, now.votes[j], this.voted(j)), view.votes[j].value) : "", cls: "model", pri: 90 - j, ay: j ? 0 : 1 }));
     for (const g of this.group) { const r = wide ? 1.28 : 1.12, x = Math.sign(g.n[0]) * Math.max(Math.abs(g.n[0]) - .25, 0); out.push({ id: "g" + g.name, at: add3(o, [g.mid[0] + g.n[0] * r, g.mid[1] + g.n[1] * r, 0]), text: g.name, cls: "group", pri: 80, ax: .5 - x * .66 }); }
     if (!fine) return; const rank = view.why.map((w, i) => i).sort((a, b) => Math.abs(now.push[b]) - Math.abs(now.push[a])).slice(0, wide ? 11 : 4);
     rank.forEach((i, k) => { if (this.lit(i) < .9) return; const q = this.node[i], w = view.why[i], odd = Math.min(Math.abs(now.odd[i]) / 2.6, 1), r = .3 + .85 * odd; out.push({ id: "i" + w.key, at: add3(o, [q.p[0] + q.n[0] * r, q.p[1] + q.n[1] * r, 0]), text: w.label, value: w.text, cls: "input", pri: 70 - k, ax: .5 - .5 * clamp(q.n[0] * 1.6, -1, 1), ay: .5 + .5 * clamp(q.n[1] * 1.2, -1, 1), fixed: !!this.fast }); });

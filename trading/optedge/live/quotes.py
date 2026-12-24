@@ -1,4 +1,4 @@
-"""Live market data from Yahoo (free, about 15 minutes behind during the day).
+"""Live market data from Yahoo (free; option quotes are 15 minutes behind during the day).
 
 Everything is checked before it is used: a wrong number here would become a wrong trade.
 """
@@ -8,7 +8,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +19,7 @@ from ..rules import SYMS
 from .clock import ET, add_sessions
 
 TICKERS = {**YAHOO, "SKEW": "^SKEW"}
+LATE = timedelta(minutes=15)                                       # so old are Yahoo's option quotes during the day (measured on 24 December 2026); its ETF prices are current
 NAME = {"SPX": "S&P 500", "NDX": "Nasdaq-100"}
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 history = load                                                     # the long history: (path, last finished session) -> table
@@ -122,8 +123,8 @@ def chain(sym: str, session: date, choose) -> Chain:
 
 
 def blank(raw: pd.DataFrame, spot: float) -> bool:
-    """Yahoo wipes bids and asks around midnight, contract by contract. True when an expiry has lost many of those near the price."""
-    near = raw[(raw.k / spot - 1).abs() < .04]; return near.empty or bool((near.ask.gt(0).groupby(near.expiry).mean() < .7).any())
+    """After the close the bids and asks are taken away, contract by contract, those far from the price first. True when an expiry has lost many of the ones it trades: near the price, or the puts below it."""
+    x = raw.k / spot - 1; lost = lambda d: d.empty or bool((d.ask.gt(0).groupby(d.expiry).mean() < .7).any()); return lost(raw[x.abs() < .04]) or lost(raw[(raw.cp < 0) & x.between(-.10, 0)])
 
 
 def by_trades(raw: pd.DataFrame, session: date) -> pd.DataFrame:

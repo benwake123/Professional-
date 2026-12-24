@@ -1,6 +1,6 @@
 [project]
 name = "optedge"
-version = "2.1.0"
+version = "2.1.1"
 description = "Trades SPY and QQQ options on a paper account by itself, and shows live what its model is doing"
 requires-python = ">=3.12"
 

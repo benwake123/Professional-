@@ -362,4 +362,12 @@ If both are equally good, it wins half the time (`s180`).
 
 ## Errors repaired during the race
 
-None so far.
+**24 December 2026, after the first day.** Signals, contracts, sizes and exits are unchanged.
+
+1. *Version 2 got a practice account of its own for the race.* The main account began to trade at Alpaca on 23 December. There it is filled at other prices, and it misses trades when the computer sleeps at 3:45 pm, while the challenger can catch up on the closing quotes.
+   That would have compared two ways of trading, not two sets of rules. Now both sides have the same start ($100,049), the same quotes and the same moment. On the first day both rules sold the same two spreads, so the new account began as a copy of the challenger's.
+   The main account, and the two spreads it owned from 22 December, no longer play a part.
+2. *A wrong value on the first day.* At 4:17 pm the quotes of many options had already been taken away. The challenger's QQQ spread was valued from what was left, at a loss of $1,224. At the quotes it was opened with, the loss is $9.60.
+   Its account value for 23 December was corrected from $98,811.74 to $100,026.60. After the close the program now also looks at the puts below the price before it believes a set of quotes.
+3. *Orders at Alpaca*, which no longer touch the race. They were priced with Alpaca's free quotes, and each of those is off by up to 8 cents at random, so some orders could never be filled. They are now priced with Yahoo's quotes, moved from 15 minutes ago to the ETF's current price, and the last step goes a little beyond them.
+   An order that was cut off when the Mac fell asleep was written off without asking Alpaca what had become of it. Both were tried again on the real paper service.

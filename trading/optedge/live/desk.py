@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..filter.lookalike import FEE, Trade
-from ..pricing.black_scholes import greeks, implied_vol
+from ..pricing.black_scholes import greeks, implied_vol, price
 from ..rules import BOND, BOND_CALLS, BOND_PUTS, CALLS, CAP_PREMIUM, CURRENT, CUT, ENGINES, OPEN, SPREADS, SYMS, Engine, Level, Rules, bond_engine, contracts, engine_for, next_bond_day, units
 from .clock import add_sessions, sessions_since
 from .quotes import Chain, occ_symbol
@@ -38,7 +38,7 @@ def smile(chain: Chain, expiry: date, rate: float) -> pd.DataFrame:
     if {1, -1} <= set(q.columns):
         q = q.dropna(); gap = (q[1] - q[-1]).abs().nsmallest(3).index if len(q) > 2 else ()
         if len(gap) == 3: f = float(np.median([k + math.exp(rate * T) * (q.at[k, 1] - q.at[k, -1]) for k in gap])); F = f if abs(f / chain.spot - 1) < .03 else F
-    d["iv"] = implied_vol(d.mid.to_numpy() * math.exp(rate * T), F, d.k.to_numpy(), T, 0., 0., d.cp.to_numpy()); d["delta"] = greeks(F, d.k.to_numpy(), T, 0., 0., np.nan_to_num(d.iv.to_numpy(), nan=.01), d.cp.to_numpy())["delta"]; d.loc[d.iv.isna(), "delta"] = np.nan; return d
+    d.attrs["forward"] = F; d["iv"] = implied_vol(d.mid.to_numpy() * math.exp(rate * T), F, d.k.to_numpy(), T, 0., 0., d.cp.to_numpy()); d["delta"] = greeks(F, d.k.to_numpy(), T, 0., 0., np.nan_to_num(d.iv.to_numpy(), nan=.01), d.cp.to_numpy())["delta"]; d.loc[d.iv.isna(), "delta"] = np.nan; return d
 
 
 def find_legs(sym: str, engine: Engine, chain: Chain, expiry: date, rate: float) -> list[dict] | None:
@@ -110,6 +110,17 @@ def mark(trade: dict, chain: Chain, rate: float = .04) -> dict | None:
         else: return None
         sell += g["side"] * g["qty"] * (b if g["side"] > 0 else a); mid += g["side"] * g["qty"] * .5 * (a + b); legs.append({**g, "bid": b, "ask": a, "days": (e - chain.session).days})
     return {"sell": max(sell, floor(trade["legs"])) - FEE * sum(g["qty"] for g in trade["legs"]), "mid": mid, "legs": legs, "estimated": est, "spot": chain.spot}
+
+
+def moved(legs: list[dict], chain: Chain, rate: float, then: float, now: float) -> dict[str, tuple[float, float]] | None:
+    """What the legs are quoted at now. Yahoo's option quotes are 15 minutes old, but how much the option market charges for risk changes slowly. So each option
+    keeps its volatility and its spread, and is priced again with the ETF at `now` instead of `then`. None = a leg has no usable quote."""
+    out = {}
+    for g in legs:
+        e = date.fromisoformat(g["expiry"]); d = smile(chain, e, rate); r = d[(d.k == g["strike"]) & (d.cp == g["right"]) & d.iv.notna()]
+        if r.empty: return None
+        r = r.iloc[0]; T = max((e - chain.session).days, .5) / 365; m = math.exp(-rate * T) * float(price(d.attrs["forward"] * now / then, r.k, T, 0., 0., r.iv, r.cp)); h = .5 * float(r.ask - r.bid); out[g["symbol"]] = (max(m - h, 0.), m + h)
+    return out
 
 
 def last_day(trade: dict) -> date:
@@ -194,5 +205,10 @@ def plan(mind, chains: dict[str, Chain], trades: list[dict], equity: float, leve
 # ---------------------------------------------------------------- words
 
 def leg_text(g: dict, sym: str, n: int = 1) -> str: e = date.fromisoformat(g["expiry"]); return f"{'Buy' if g['side'] > 0 else 'Sell'} {n * g['qty']} {sym} {e:%b %-d} ${g['strike']:g} {'call' if g['right'] > 0 else 'put'}"
+def expires(symbol: str) -> date | None: return date(2000 + int(symbol[-15:-13]), int(symbol[-13:-11]), int(symbol[-11:-9])) if len(symbol) > 15 else None      # None = shares
+def holding_text(symbol: str, n: int) -> str:
+    """'4 sold SPY Dec 31 $713 puts' or '300 SPY shares', from the symbol the exchange uses."""
+    if len(symbol) < 16: return f"{abs(n)} {'borrowed ' if n < 0 else ''}{symbol} share{'s' * (abs(n) != 1)}"
+    r, t = symbol[:-15], symbol[-15:]; return f"{abs(n)} {'sold ' if n < 0 else ''}{r} {expires(symbol):%b %-d} ${int(t[7:]) / 1000:g} {'call' if t[6] == 'C' else 'put'}{'s' * (abs(n) != 1)}"
 def price_text(net: float) -> str: return f"pay ${net:.2f}" if net > 0 else f"receive ${-net:.2f}"
 def title(t: dict) -> str: k = [g for g in t["legs"]]; e = date.fromisoformat(k[0]["expiry"]); return f"{t['sym']} {e:%b %-d} " + (f"${k[0]['strike']:g} {'call' if k[0]['right'] > 0 else 'put'}" if len(k) == 1 else f"${k[0]['strike']:g}/${k[1]['strike']:g} put spread")

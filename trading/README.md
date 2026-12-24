@@ -40,12 +40,12 @@ All results, including what failed, are in the [research notes](reports/RESEARCH
 
 In December 2026 a third version was built to earn more. In the years it was developed on it made +116% a year instead of +68%. In the years it had never seen it made +23% instead of +39%, so it was not used.
 
-The parts of it that passed their own test now trade on a second practice account, the **challenger**:
+The parts of it that passed their own test now race against version 2 as the **challenger**:
 
 * It buys twice as many calls when funds with a fixed mix of 60% stocks and 40% bonds are short of stocks and have to buy.
 * It owns a TLT bond call for the last three trading days of each month, and after months in which stocks led, a TLT put for the next five.
 
-Both accounts run side by side from 23 December 2026 to 21 December 2027. Whichever earned more for its risk sets the rules of the main account from then on. One year proves little, but every past year has been looked at by now, so this is the only fair test left.
+For the race each of the two has a practice account of its own. They trade at the same moment, at the same quotes, from 23 December 2026 to 21 December 2027, so only the rules differ. Your own account is not part of it. Whichever earned more for its risk sets the rules of your account from then on. One year proves little, but every past year has been looked at by now, so this is the only fair test left.
 
 ## Start it
 
@@ -83,7 +83,7 @@ This copies the program to `~/Library/Application Support/OptEdge`, starts it no
 ./.venv/bin/python -m optedge uninstall
 ```
 
-**The Mac has to be awake at 3:45 pm New York time**, so leave it open and plugged in. On days when the exchange closes early, the decision comes at 12:45 pm. A Mac can also wake itself on weekdays. The time is the Mac's own, so this line is for a Mac set to New York time:
+**The Mac has to be awake at 3:45 pm New York time**, so leave it open and plugged in. With the lid closed it sleeps, and the decision can be missed or cut off in the middle. On days when the exchange closes early, the decision comes at 12:45 pm. A Mac can also wake itself on weekdays. The time is the Mac's own, so this line is for a Mac set to New York time:
 
 ```bash
 sudo pmset repeat wakeorpoweron MTWRF 15:40:00
@@ -105,7 +105,7 @@ shows the open trades and what it would do now.
 |---|---|
 | Live | The model at work in 3-D: 43 readings, five votes, one score, then the trade in its target-and-stop box and the 1,000 most similar past days. Every order plays as a short scene. **Time machine** replays any year since 1998 day by day, **Show an entry** plays the entry scene |
 | Trades | Today's decisions with the reasons, open trades, closed trades, a download |
-| Challenger | The race between the two accounts, what the mixed funds have to do, the next bond trades, the challenger's own trades |
+| Challenger | The race between version 2 and the challenger, what the mixed funds have to do, the next bond trades, the challenger's own trades |
 | Track record | Every test above, year by year, with a table behind each chart |
 | Odds | What a year can look like at each risk level |
 | How it works | The rules, the maths, what was tried and dropped, what can go wrong |
@@ -119,13 +119,15 @@ The built-in account starts with $100,000 and trades at the quoted bid and ask. 
 2. Set the options level to 3, which put spreads need.
 3. Create a key, then enter it under **Settings** in the dashboard.
 
-The challenger stays on its built-in account and sends nothing to Alpaca.
+Only your own trades go to Alpaca. The two practice accounts of the race stay on this computer.
 
-The keys are stored in `secrets/alpaca.json` on your computer, readable only by you, and never leave it except to Alpaca. The order handling is tested against a copy of Alpaca's documented behaviour, **not yet against the real service**, so watch the first day.
+**How an order is sent.** The free option quotes are either 15 minutes old (Yahoo) or off by a few cents at random (Alpaca). So the app takes Yahoo's and moves them to the ETF's price at that second. It asks for the middle price first, then for the worst quoted price, then for a little more, all within about a minute. Alpaca fills it at the real market price, so the last step decides whether there is a trade, not what it costs. If the connection breaks in the middle, for example because the Mac falls asleep, the app looks up what became of the order as soon as it is back. If something was closed at Alpaca, by you or by Alpaca itself, it notices that too.
+
+The keys are stored in `secrets/alpaca.json` on your computer, readable only by you, and never leave it except to Alpaca. The order handling was tried on the real paper service on 23 and 24 December 2026, with calls and spreads, a broken connection and a half-closed spread.
 
 ## Good to know
 
-* Data comes from Yahoo Finance and CBOE. Yahoo clears many option quotes around midnight, so open trades then show their last traded price, and nothing is traded until live quotes are back.
+* Data comes from Yahoo Finance and CBOE. Yahoo's option quotes are 15 minutes old, and so are the values of open trades on the dashboard. Yahoo clears many of them around midnight, so open trades then show their last traded price, and nothing is traded until live quotes are back.
 * Yahoo sometimes loses a whole day of its daily prices. The program notices and rebuilds the day from half-hour prices.
 * Stops are checked once a day. A crash overnight goes straight through them: a day like October 1987 would cost about half the account at the standard level.
 * It only listens on your own computer. Other programs and websites cannot send it orders.

@@ -182,7 +182,7 @@ def create_app(service: Service, port: int, every: float = 5.0) -> FastAPI:
 
     @app.get("/api/rival")
     def rival():
-        """The challenger: what it holds and would do now, the race against the main account, the big funds and the bond market."""
+        """The challenger: what it holds and would do now, the race against version 2, the big funds and the bond market."""
         p = service.rival(); closed = service.j.trades(SECOND, "closed")
         for e in p["entries"]:
             if o := e.get("ticket", {}).get("odds"): e["ticket"]["odds"] = {k: v for k, v in o.items() if k not in ("paths", "grid")}

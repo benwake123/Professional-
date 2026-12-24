@@ -5,7 +5,7 @@ Version 2 (`CURRENT`) trades the main account. Every day at the close, for SPY a
   score <  0.50  sell a small, far-away one-week put spread  (engine "spreads")
 Frozen on 2026-12-22 before any 2023-2026 result was seen (reports/PROTOCOL.md).
 
-The challenger (`RIVAL`) trades a second practice account next to it, to find out live whether it is better. Same two trades, but
+The challenger (`RIVAL`) races against it, each on a practice account of its own, to find out live whether it is better. Same two trades, but
   the size of a call depends on what 60/40 funds have to do (filter/flows.py) instead of on the score, and
   two small trades in long Treasury bonds (TLT) are added around the end of every month (engines "bondcalls" and "bondputs").
 Frozen on 2026-12-23, after its parts had been tested on 2023-2026: only what happens from then on counts as proof.
@@ -75,7 +75,7 @@ LEVELS = _by_key(Level("careful", "Careful", .004, .05, .25), Level("standard", 
 CURRENT = Rules("current", "Version 2", LEVELS, False, False)
 RIVAL = Rules("rival", "Challenger", _by_key(Level("careful", "Careful", .0055, .05, .25, .03, .012), Level("standard", "Standard", .0105, .08, .40, .06, .024), Level("aggressive", "Aggressive", .017, .10, .50, .09, .036)), True, True)
 CAP_PREMIUM, CAP_TOTAL = .45, .95
-RACE = 250                      # trading days after which the account with the better return for its risk (Sharpe ratio) takes over
+RACE = 250                      # trading days after which the rules with the better return for their risk (Sharpe ratio) take over
 STRETCH = 3.0                   # one contract may cost up to three times the wanted amount, so that small accounts can trade at all
 
 

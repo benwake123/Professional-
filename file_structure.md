@@ -89,7 +89,7 @@ The daily decision, the quotes, the accounts and the orders.
 | File | What it does |
 |---|---|
 | [__init__.py](trading/optedge/live/__init__.py) | Empty; it makes this folder a Python package. |
-| [service.py](trading/optedge/live/service.py) | The system running by itself: it looks at the market, decides once a day, opens and closes trades for both accounts and books the results. |
+| [service.py](trading/optedge/live/service.py) | The system running by itself: it looks at the market, decides once a day, opens and closes trades for the main account and both sides of the race, and books the results. |
 | [desk.py](trading/optedge/live/desk.py) | Turns scores and quotes into instructions: which contract, how many, when to get out, and why. |
 | [quotes.py](trading/optedge/live/quotes.py) | Gets live prices and option quotes from Yahoo and checks them before anything is traded on them. |
 | [broker.py](trading/optedge/live/broker.py) | Sends orders to an Alpaca paper account and refuses keys for real money. |
@@ -119,7 +119,7 @@ What the browser shows.
 | [live.js](trading/optedge/app/static/live.js) | Directs the live 3-D stage: moves the camera, writes the captions and plays every trade as it happens. |
 | [scenes.js](trading/optedge/app/static/scenes.js) | Draws the three scenes of the stage from real numbers: the five models, one trade among its look-alike days, and all open trades. |
 | [gl.js](trading/optedge/app/static/gl.js) | A small 3-D renderer for glowing lines, points and surfaces, written without any library. |
-| [rival.js](trading/optedge/app/static/rival.js) | Draws the Challenger page: the race between the two accounts, the 26 mixed funds as beads, the month in bonds and its trades. |
+| [rival.js](trading/optedge/app/static/rival.js) | Draws the Challenger page: the race against version 2, the 26 mixed funds as beads, the month in bonds and its trades. |
 | [pages.js](trading/optedge/app/static/pages.js) | Draws the pages Track record, Odds and How it works. |
 | [charts.js](trading/optedge/app/static/charts.js) | Draws the line charts, column charts and tables. |
 | [parts.js](trading/optedge/app/static/parts.js) | Small building blocks that every page uses, such as tiles, cards and sections. |
@@ -248,10 +248,10 @@ Automatic checks, run with `python -m pytest`.
 |---|---|
 | [fakes.py](trading/tests/fakes.py) | A made-up market, a filter that says what it is told and a make-believe Alpaca, so that everything can be tested offline. |
 | [test_app.py](trading/tests/test_app.py) | Starts the real web server and checks what it returns, streams and refuses, and that the results on the page are those of the locked tests. |
-| [test_service.py](trading/tests/test_service.py) | Runs whole trades on the made-up market, for the main account and the challenger, and checks that the money adds up. |
+| [test_service.py](trading/tests/test_service.py) | Runs whole trades on the made-up market, for the main account and both sides of the race, also when the connection to Alpaca breaks, and checks that the money adds up. |
 | [test_rules.py](trading/tests/test_rules.py) | Checks the calendar, the frozen numbers, the fund and bond signals, and that live exits and sizes equal those of the backtest. |
 | [test_live_parity.py](trading/tests/test_live_parity.py) | Checks that the live program picks the same contracts, prices and scores as the tests did on real quotes. |
-| [test_broker.py](trading/tests/test_broker.py) | Checks every field of the orders sent to Alpaca and how an order is worked. |
+| [test_broker.py](trading/tests/test_broker.py) | Checks every field of the orders sent to Alpaca, how an order is worked and what happens when an answer gets lost. |
 | [test_pricing.py](trading/tests/test_pricing.py) | Checks the pricing models against known values and against each other. |
 | [test_structures.py](trading/tests/test_structures.py) | Checks profit and costs of option trades against calculations by hand. |
 | [test_mac.py](trading/tests/test_mac.py) | Checks that the Mac stays awake only around the decision and that the program never runs twice. |
