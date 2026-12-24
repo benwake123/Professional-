@@ -5,17 +5,21 @@ import socket
 import threading
 import time
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 import requests
 import uvicorn
 
+from optedge.app import server
 from optedge.app.server import REPLAY, STATIC, create_app, plain, rerun
 from optedge.live import clock
 from optedge.live.broker import BrokerError
 from optedge.live.quotes import QuoteError
 from optedge.live.service import Service
 from tests.fakes import FakeAlpaca, Market, Scores
+
+AWAKE = []; server.mac = SimpleNamespace(keep_awake=AWAKE.append)      # the app asks for it, but a test must not keep the real computer awake
 
 
 class Page:
@@ -86,6 +90,7 @@ def test_it_trades_by_itself_and_the_page_hears_every_step(tmp_path):
     while not p.s.j.get("auto_done") and time.time() - t0 < 10: time.sleep(.05)
     assert p.s.j.get("auto_done") == "2026-06-01" and len(p.s.j.trades("builtin", "open")) == 2; n = heard[-1][1]["n"]; again = p.listen("plan", after=n); assert again[0][1]["n"] == n + 1      # after a lost connection nothing is missed
     p.m.fail = QuoteError("Yahoo did not answer."); p.m.go(date(2026, 6, 2), 11, 0); assert p.listen("trouble", after=p.s.feed.n)[-1][1]["text"] == "Yahoo did not answer."; p.server.should_exit = True
+    assert "next_decision" in AWAKE[-1]                        # it asked the computer to stay awake
 
 
 def test_refused_keys_are_not_saved_and_keys_never_come_back(tmp_path):
